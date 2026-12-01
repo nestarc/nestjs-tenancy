@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process';
+import tty from 'node:tty';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -26,6 +28,30 @@ function itWithTempDirectory(name: string, test: TempDirectoryTest): void {
 describe('CLI init', () => {
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it.each([{ args: [] }, { args: ['--dry-run'] }])('exits with an error when stdin is closed ($args)', async ({ args }) => {
+    await withTempDirectory(async (tmpDir) => {
+      fs.writeFileSync(
+        path.join(tmpDir, 'schema.prisma'),
+        'model User {\n  id Int @id\n  tenant_id String\n}\n',
+      );
+      const cli = path.resolve(__dirname, '../../src/cli/index.ts');
+      const result = spawnSync(process.execPath, [
+        '-r', require.resolve('ts-node/register/transpile-only'), cli, 'init', ...args,
+      ], {
+        cwd: tmpDir,
+        env: { ...process.env, TS_NODE_PROJECT: path.resolve(__dirname, '../../tsconfig.json') },
+        stdio: ['ignore', 'pipe', 'pipe'],
+        encoding: 'utf8',
+        timeout: 5_000,
+      });
+
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('interactive terminal');
+      expect(fs.readdirSync(tmpDir)).toEqual(['schema.prisma']);
+    });
   });
 
   itWithTempDirectory('should generate setup.sql with RLS policies', async (tmpDir) => {
@@ -456,6 +482,7 @@ describe('CLI init', () => {
       .mockImplementation(() => {});
     const consoleLogSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
     jest.spyOn(process, 'cwd').mockReturnValue(tmpDir);
+    jest.spyOn(tty, 'isatty').mockReturnValue(true);
 
     const exitCode = await runCli(['init']);
 

@@ -17,6 +17,7 @@ Documented version: 0.16.5. Check the published version with `npm view @nestarc/
 
 - Register authentication middleware before Nest initialization and authorize the principal for the selected tenant. [HTTP integration guide](https://nestarc.dev/packages/tenancy/extractors)
 - Apply RLS policies and use an application DB role without superuser/BYPASSRLS privileges.
+- Run `init` in an interactive terminal and review both `tenancy-setup.sql` and `tenancy.module-setup.ts`. In CI, run `check` from the project directory against the reviewed SQL and use the runtime role for `doctor`. [CLI guide](https://nestarc.dev/packages/tenancy/cli)
 - Shared models and explicit no-context helpers skip client behavior, not database RLS.
 - Use `tenancyTransaction()` to open a transaction on the raw root Prisma client. When another component opens it, pass `tenancyTransactionCallback()` to the owner and preserve the row count returned by `$executeRaw`. See the [audit transaction example](./README.md#tenant-scoping-an-audit-transaction).
 - RPC validators are explicit during 0.x; caches and messages require their own tenant scope.

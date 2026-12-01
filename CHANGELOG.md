@@ -6,6 +6,10 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- The `tenancy init` wizard requires interactive input. It reports an error when run without a terminal, including with `--dry-run`. Run `check` on the reviewed SQL in CI.
+- Module setup examples for all HTTP extractors now show where to authenticate the request and check the principal's membership in the selected tenant.
+- Updated the official installation and agent guides to use the SQL checked by the CLI and keep the raw Prisma client private. The Korean package introduction now links to the agent guide.
+
 ## [0.16.5] - 2026-11-26
 
 - The upgrade from 0.16.4 requires no configuration change, database migration,

@@ -1,4 +1,5 @@
 import { readFile } from 'fs/promises';
+import { isatty } from 'node:tty';
 import type {
   DoctorBatchOptions,
   DoctorBatchResult,
@@ -34,6 +35,10 @@ export async function runCli(
   const flags = new Set(args);
 
   if (command === 'init') {
+    if (!isatty(0)) {
+      io.error('tenancy init requires an interactive terminal. Run it with standard input attached to a TTY.');
+      return 1;
+    }
     const dryRun = flags.has('--dry-run');
     try {
       const result = await require('./init').runInit({ dryRun });
@@ -108,7 +113,7 @@ export function rootHelp(): string {
     'Usage: npx @nestarc/tenancy <command> [options]',
     '',
     'Commands:',
-    '  init [--dry-run]                    Scaffold RLS policies and module configuration',
+    '  init [--dry-run]                    Interactively scaffold RLS policies and module configuration',
     '  check [--db-setting-key=<key>]      Check if tenancy-setup.sql is in sync with Prisma schema',
     '  doctor --table=<schema.table>       Audit a live database (run doctor --help for options)',
   ].join('\n');

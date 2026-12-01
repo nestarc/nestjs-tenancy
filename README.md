@@ -106,11 +106,11 @@ npm install --save-dev --save-exact prisma@7.10.1
 npm install pg dotenv
 ```
 
-1. Add a required tenant column to each tenant-scoped model. Generate and review database roles, grants, indexes, and RLS policies with [`npx @nestarc/tenancy init`](https://nestarc.dev/packages/tenancy/cli). Use a non-owner application role without `SUPERUSER` or `BYPASSRLS` privileges.
+1. Add a required tenant column to each tenant-scoped model. From the directory containing `schema.prisma` or `prisma/schema.prisma`, run [`npx @nestarc/tenancy init`](https://nestarc.dev/packages/tenancy/cli) in an interactive terminal. Review both outputs, `tenancy-setup.sql` and `tenancy.module-setup.ts`. Run `npx @nestarc/tenancy check` against that SQL before applying it with the provisioning role. Use a non-owner application role without `SUPERUSER` or `BYPASSRLS` privileges at runtime.
 2. Register verified authentication before Nest initialization. Register `TenancyModule.forRoot({ tenantExtractor: 'X-Tenant-Id', onTenantResolved: ... })`, with a hook that checks the principal's tenant membership. HTTP identifiers use UUID-like validation by default; [slug identifiers require a validator](https://nestarc.dev/packages/tenancy/extractors#path-parameter).
 3. Apply `createPrismaTenancyExtension(tenancyService)` to the Prisma client and expose that extended client through your application provider. Keep the raw client private. See [Prisma configuration](https://nestarc.dev/packages/tenancy/installation).
 4. Query through the extended client. For multiple operations in one interactive transaction, use [`tenancyTransaction()`](https://nestarc.dev/packages/tenancy/installation#interactive-transactions) and only its callback client. Write required tenant fields explicitly there.
-5. Run [`check` and `doctor`](https://nestarc.dev/packages/tenancy/cli) with the same setting key and runtime database role, then test tenant A/B and missing-context access.
+5. Run [`doctor`](https://nestarc.dev/packages/tenancy/cli) against the applied policies with the same setting key and the runtime database role, then test tenant A/B and missing-context access. In unattended jobs, use the reviewed SQL from the setup step as input to `check`.
 
 ### Tenant-scoping an audit transaction
 

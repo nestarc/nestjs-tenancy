@@ -1,3 +1,4 @@
+import tty from 'node:tty';
 import type { DoctorResult } from '../../src/cli/doctor';
 import { rootHelp, runCli, runCliMain } from '../../src/cli';
 
@@ -37,6 +38,7 @@ describe('CLI dispatcher', () => {
   beforeEach(() => {
     originalArgv = process.argv;
     originalExitCode = process.exitCode;
+    jest.spyOn(tty, 'isatty').mockReturnValue(true);
   });
 
   afterEach(() => {
@@ -73,6 +75,17 @@ describe('CLI dispatcher', () => {
 
     expect(runInit).toHaveBeenNthCalledWith(1, { dryRun: true });
     expect(runInit).toHaveBeenNthCalledWith(2, { dryRun: false });
+  });
+
+  it('reports non-interactive init before starting the prompts', async () => {
+    jest.spyOn(tty, 'isatty').mockReturnValue(false);
+    const runInit = jest.spyOn(initModule, 'runInit');
+    const { io, errors } = createIo();
+
+    await expect(runCli(['init'], {}, io)).resolves.toBe(1);
+
+    expect(errors[0]).toContain('interactive terminal');
+    expect(runInit).not.toHaveBeenCalled();
   });
 
   it.each([

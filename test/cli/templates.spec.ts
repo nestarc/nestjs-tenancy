@@ -1,7 +1,10 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { runInNewContext } from 'node:vm';
+import { ForbiddenException } from '@nestjs/common';
 import * as ts from 'typescript';
+import * as tenancy from '../../src';
 import { parseModels } from '../../src/cli/prisma-schema-parser';
 import { generateSetupSql } from '../../src/cli/templates/setup-sql';
 import { generateModuleSetup } from '../../src/cli/templates/module-setup';
@@ -576,6 +579,25 @@ describe('generateModuleSetup', () => {
     expect(result).toContain("// import { createPrismaTenancyExtension } from '@nestarc/tenancy';");
   });
 
+  it.each([
+    'Header (X-Tenant-Id)', 'Subdomain (tenant1.app.com)', 'JWT Claim', 'Path Parameter', 'Composite',
+  ])('requires verified tenant membership in the %s scaffold', (extractorType) => {
+    const source = generateModuleSetup({ ...baseOptions, extractorType });
+    expect(source).toContain('app.use(authenticate) before app.init() or app.listen()');
+
+    const forRoot = jest.fn((_options: tenancy.TenancyModuleOptions) => undefined);
+    const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
+    runInNewContext(outputText, {
+      exports: {},
+      require: (id: string) => id === '@nestarc/tenancy' ? { ...tenancy, TenancyModule: { forRoot } } : require(id),
+    });
+    const authorize = forRoot.mock.calls[0][0].onTenantResolved!;
+    const member = { headers: {}, user: { allowedTenantIds: ['a', 'b'] } };
+    expect(() => authorize('b', member)).not.toThrow();
+    expect(() => authorize('c', member)).toThrow(ForbiddenException);
+    expect(() => authorize('c', { headers: { 'x-tenant-id': 'c' } })).toThrow(ForbiddenException);
+  });
+
   it('should use SubdomainTenantExtractor for Subdomain type', () => {
     const result = generateModuleSetup({
       ...baseOptions,
@@ -855,6 +877,7 @@ describe('generateModuleSetup', () => {
           types: ['node'],
           paths: {
             '@nestarc/tenancy': ['src/index.ts'],
+            '@nestjs/common': ['node_modules/@nestjs/common'],
           },
           noUnusedLocals: true,
         },
