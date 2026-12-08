@@ -6,9 +6,38 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-- The `tenancy init` wizard requires interactive input. It reports an error when run without a terminal, including with `--dry-run`. Run `check` on the reviewed SQL in CI.
-- Module setup examples for all HTTP extractors now show where to authenticate the request and check the principal's membership in the selected tenant.
-- Updated the official installation and agent guides to use the SQL checked by the CLI and keep the raw Prisma client private. The Korean package introduction now links to the agent guide.
+## [0.16.6] - 2026-12-08
+
+### Upgrading from 0.16.5
+
+- **CLI generation in CI.** Replace unattended `tenancy init` or `tenancy init --dry-run` steps
+  with `npx @nestarc/tenancy check`. Run the wizard in a terminal, review the generated
+  `tenancy-setup.sql`, and make that file and the Prisma schema available in the CI
+  project directory. The wizard exits with code 1 when standard input is not a terminal.
+- **Prisma transaction wrappers.** Forward the numeric row count from `$executeRaw`.
+  Previously, `tenancyTransactionCallback()` reported a tenant conflict even when a
+  wrapper discarded the count. It now reports an invalid row count for values such as
+  `undefined` or the string `"1"`. Numeric `0` reports a tenant conflict, numeric `1`
+  runs the business callback, and database errors propagate to the transaction owner.
+
+### Setup and operations
+
+- All generated HTTP extractor examples show where to register authentication before
+  Nest initialization and check the authenticated user's membership in the selected tenant.
+- The README shows how to verify live row visibility with `doctor --active` and how
+  to set both `tenantPrefix` and `sharedPrefix` when response schemas differ during a
+  rolling deployment.
+- The official installation and agent guides now use the SQL checked by the CLI and
+  keep the raw Prisma client private. The Korean package introduction links to the agent guide.
+
+### Candidate verification
+
+- Measured primary-key and 402-row reads against the same hand-written RLS transactions
+  across four runs. [Query latencies, environment, and raw results](./README.md#performance)
+- All 1,011 Jest tests passed locally on each of Node.js 22.23.4, 22.23.5 and 24.23.0.
+- Fresh installs of the candidate tarball passed all four NestJS 10/11 and Prisma 6/7
+  combinations. PostgreSQL integration tests with `audit-log@0.7.0` and `soft-delete@0.7.5`
+  confirmed that an audit insert failure rolled back the document changes.
 
 ## [0.16.5] - 2026-11-26
 

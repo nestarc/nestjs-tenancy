@@ -244,32 +244,28 @@ describe('TenantCacheInterceptor', () => {
     expect(result).toBe('shared:GET:/catalog');
   });
 
-  it('should support custom prefixes and separator', async () => {
-    const interceptor = new TestTenantCacheInterceptor(reflector, 'GET:/products', {
-      tenantPrefix: 'org',
-      sharedPrefix: 'global',
+  it('uses distinct tenant and shared cache keys for two deployments with different prefixes', () => {
+    @SharedTenantCache()
+    class SharedController {}
+    const tenantRoute = createExecutionContext();
+    const sharedRoute = createExecutionContext(undefined, SharedController);
+    const first = new TestTenantCacheInterceptor(reflector, 'GET:/products', {
+      tenantPrefix: 'org-v1',
+      sharedPrefix: 'global-v1',
       separator: '|',
     });
-    const execCtx = createExecutionContext();
-
-    const result = await tenancyContext.run('tenant-a', () =>
-      interceptor.track(execCtx),
-    );
-
-    expect(result).toBe('org|8:tenant-a|GET:/products');
-  });
-
-  it('should support custom shared prefix and separator', async () => {
-    function handler() {}
-    Reflect.defineMetadata(SHARED_TENANT_CACHE_KEY, true, handler);
-    const interceptor = new TestTenantCacheInterceptor(reflector, 'GET:/catalog', {
-      tenantPrefix: 'org',
-      sharedPrefix: 'global',
+    const second = new TestTenantCacheInterceptor(reflector, 'GET:/products', {
+      tenantPrefix: 'org-v2',
+      sharedPrefix: 'global-v2',
       separator: '|',
     });
-    const execCtx = createExecutionContext(handler);
 
-    expect(interceptor.track(execCtx)).toBe('global|GET:/catalog');
+    tenancyContext.run('tenant-a', () => {
+      expect(first.track(tenantRoute)).toBe('org-v1|8:tenant-a|GET:/products');
+      expect(second.track(tenantRoute)).toBe('org-v2|8:tenant-a|GET:/products');
+    });
+    expect(first.track(sharedRoute)).toBe('global-v1|GET:/products');
+    expect(second.track(sharedRoute)).toBe('global-v2|GET:/products');
   });
 
   it('should hash tenant ID when hashTenantId is true', async () => {

@@ -92,19 +92,25 @@ describe('tenancyTransactionCallback', () => {
     const work = jest.fn(async () => 'unexpected');
     const run = tenancyTransactionCallback(service, work);
 
-    await expect(context.run('tenant-a', () => run(tx))).rejects.toThrow(/already bound/i);
+    await expect(context.run('tenant-a', () => run(tx))).rejects.toThrow(/already bound to another tenant/i);
     expect(work).not.toHaveBeenCalled();
   });
 
-  it('keeps user work from running when the owner discards the binding row count', async () => {
-    const tx = { $executeRaw: jest.fn().mockResolvedValue(undefined) };
-    const work = jest.fn(async () => 'unexpected');
-    const run = tenancyTransactionCallback(service, work);
+  it.each([undefined, null, '0', '1', 2])(
+    'reports a wrapper row count error and skips user work when $executeRaw returns %p',
+    async (rowCount) => {
+      const tx = { $executeRaw: jest.fn().mockResolvedValue(rowCount) };
+      const work = jest.fn(async () => 'unexpected');
+      const run = tenancyTransactionCallback(service, work);
 
-    await expect(context.run('tenant-a', () => run(tx))).rejects.toThrow();
-    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
-    expect(work).not.toHaveBeenCalled();
-  });
+      const result = context.run('tenant-a', () => run(tx));
+      await expect(result).rejects.toThrow(/\$executeRaw/);
+      await expect(result).rejects.toThrow(/row count|rows? affected|affected rows?|number of rows/i);
+      await expect(result).rejects.not.toThrow(/already bound to another tenant/i);
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+      expect(work).not.toHaveBeenCalled();
+    },
+  );
 
   it('forwards the exact transaction and propagates a business error to its owner', async () => {
     const failure = new Error('write failed');

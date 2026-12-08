@@ -1,6 +1,6 @@
 {
   "name": "@nestarc/tenancy",
-  "version": "0.16.5",
+  "version": "0.16.6",
   "description": "Multi-tenancy module for NestJS with PostgreSQL Row Level Security (RLS) and Prisma support",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -14,7 +14,8 @@
     "!examples/quickstart/.generated",
     "!examples/quickstart/dist",
     "benchmarks/README.md",
-    "benchmarks/results/2026-09-10-documentation-remediation.json"
+    "benchmarks/results/2026-09-10-documentation-remediation.json",
+    "benchmarks/results/0.16.6/run-*.json"
   ],
   "exports": {
     ".": {

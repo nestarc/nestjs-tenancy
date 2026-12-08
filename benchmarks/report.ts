@@ -105,7 +105,7 @@ export function snapshotSources(root: string): SourceSnapshot {
   const files = [
     'package.json', 'package-lock.json', 'tsconfig.json', 'prisma.config.ts',
     'docker-compose.yml', 'test/e2e/setup.sql', 'test/e2e/schema.prisma',
-    'benchmarks/rls-overhead.ts', 'benchmarks/report.ts',
+    'benchmarks/rls-overhead.ts', 'benchmarks/report.ts', 'benchmarks/database.ts',
   ];
   const visit = (directory: string): void => {
     for (const entry of fs.readdirSync(path.join(root, directory), { withFileTypes: true })) {

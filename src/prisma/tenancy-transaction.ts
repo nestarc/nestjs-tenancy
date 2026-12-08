@@ -44,8 +44,8 @@ export interface TenancyTransactionOptions {
  * Each invocation binds the current tenant before running work on that same tx.
  * A different tenant already bound to the configured setting is rejected.
  * If the owner wraps the transaction client, forward the row count returned by
- * Prisma's `$executeRaw`. The binding must report exactly one row before the
- * callback can run.
+ * Prisma's `$executeRaw`. A row count of 1 runs the callback, 0 reports a
+ * conflicting tenant, and any other result reports an invalid binding row count.
  *
  * Use a client without the per-query tenancy extension for this transaction.
  * Its owner controls commit, rollback, timeout and isolation. Keep the same
@@ -72,8 +72,11 @@ export function tenancyTransactionCallback<TTx extends PrismaTransactionContext,
       WHERE NULLIF(current_setting(${settingKey}, TRUE), '') IS NULL
          OR current_setting(${settingKey}, TRUE) = ${tenantId}
     `;
-    if (count !== 1) {
+    if (count === 0) {
       throw new Error('The transaction is already bound to another tenant.');
+    }
+    if (count !== 1) {
+      throw new Error('Invalid tenant binding row count. Transaction wrappers must return the numeric row count from $executeRaw.');
     }
     return callback(tx);
   };

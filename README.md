@@ -8,30 +8,48 @@
 
 A NestJS module that carries an authorized tenant ID through AsyncLocalStorage and sets PostgreSQL transaction-local context for Prisma model queries. PostgreSQL Row Level Security (RLS) policies then enforce which tenant's rows the database role may read or write.
 
-[Quick Start](#quick-start) · [Existing app setup](#add-to-an-existing-app) · [Usage reference](#usage-reference) · [Compatibility](https://nestarc.dev/packages/tenancy/migration) · [AI agent guide](https://nestarc.dev/packages/tenancy/agent-guide) · [Official docs](https://nestarc.dev/packages/tenancy/)
+[Quick Start](#quick-start) · [Existing app setup](#add-to-an-existing-app) · [Benchmarks](#performance) · [Usage reference](#usage-reference) · [Compatibility](https://nestarc.dev/packages/tenancy/migration) · [AI agent guide](https://nestarc.dev/packages/tenancy/agent-guide) · [Official docs](https://nestarc.dev/packages/tenancy/)
 
-## Changes in 0.16.5
+<a id="performance"></a>
 
-This patch updates the CLI setup example and integration guidance. The upgrade from 0.16.4 requires no configuration change, database migration, or cache-key rotation.
+## Benchmarks
 
-- **JWT authentication.** Register authentication middleware with `app.use()` before `app.init()` or `app.listen()`. It must verify the same token the tenant extractor reads. Check the authenticated user's membership in the selected tenant before granting access. [Authentication and cookie examples](https://nestarc.dev/packages/tenancy/extractors)
-- **Prisma transaction wrappers.** When another component opens the transaction, pass it `tenancyTransactionCallback()`. Its transaction client must return the row count from `$executeRaw`. The tenant binding must report exactly one row before your callback runs. [Audit transaction example](#tenant-scoping-an-audit-transaction)
-- **User-specific responses.** Members of the same tenant share the default cache entry for a route. Skip caching for personalized responses, or include the verified user and any permissions that affect the response in the route's cache key. [Cache guide](https://nestarc.dev/packages/tenancy/caching)
+How much latency does the Prisma extension add if your app already uses PostgreSQL RLS? We compared the default 0.16.6 extension with a hand-written Prisma transaction that sets the tenant with `set_config()` and issues the same read. Both paths use the same application role, connection pool, and active tenant context. Timings include the database round trips and the time Prisma takes to return the rows.
 
-## Changes in 0.16.4
+| Prisma read | Manual mean | Extension mean | Mean difference | Manual p95 | Extension p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Primary key, 1 row (`findUnique`) | 2.161 ms | 2.183 ms | +0.022 ms (+1.01%) | 3.275 ms | 3.355 ms |
+| Tenant list, 402 rows (`findMany`) | 2.691 ms | 2.840 ms | +0.149 ms (+5.55%) | 4.084 ms | 4.601 ms |
 
-Use `tenancyTransactionCallback()` when another component opens the Prisma
-transaction. It sets the authorized tenant on the owner's connection before
-your callback runs. The [audit transaction example](#tenant-scoping-an-audit-transaction)
-shows how to migrate soft-delete and restore operations from transparent
-transaction detection while keeping the audit records atomic.
+The list took longer with the extension in all four runs, by **0.122–0.208 ms** on average. The primary-key difference ranged from **−0.021 to +0.059 ms** across runs, so its direction varied. For teams moving from application-level tenant filters to database-enforced isolation, a separate reference query returned the same 402 rows in **1.155 ms** on average. That query used an admin role with an explicit tenant filter and bypassed RLS. The 2.840 ms extension timing includes the transaction and tenant binding needed by the application role.
+
+| Measurement environment | Configuration |
+| --- | --- |
+| Source | 2026-12-08, local 0.16.6 release candidate based on `c6283f5`, with uncommitted changes. All four reports have identical source hashes. |
+| Host and database | Apple M1 Pro (10 cores, 16 GiB), macOS 27.2.1 arm64. Node ran on the host and connected over loopback to PostgreSQL 16.15 in Docker. |
+| Client | Node.js 24.22.1, Prisma Client and `@prisma/adapter-pg` 7.10.1 |
+| Data | 1,005 users across 3 tenants. The same tenant's 402 rows and the same primary key were used in every run. |
+| Sampling | 4 fresh Node processes, run sequentially. Each path had 50 warmup calls and 500 timed calls per process. The two paths alternated order, with one query in flight. Mean and nearest-rank p95 use all 2,000 timed calls per path. |
+
+Use these figures to budget for warm, sequential reads. HTTP request handling, writes, and connection-pool contention under concurrent load require separate measurements. The reports include every timed call and the source hashes. [Reproduction steps](./benchmarks/README.md) · [Run 1](./benchmarks/results/0.16.6/run-1.json) · [Run 2](./benchmarks/results/0.16.6/run-2.json) · [Run 3](./benchmarks/results/0.16.6/run-3.json) · [Run 4](./benchmarks/results/0.16.6/run-4.json)
+
+## Changes in 0.16.6
+
+- **CI upgrade from 0.16.5.** Both `tenancy init` and `tenancy init --dry-run` exit with code 1 when standard input is not a terminal. Generate and review `tenancy-setup.sql` interactively. In CI, run `npx @nestarc/tenancy check` from the project directory to compare that file with the Prisma schema. [Setup and live database checks](#add-to-an-existing-app)
+- **Generated HTTP setup.** Every extractor example checks the authenticated user's membership in the selected tenant. Register authentication before Nest initializes. For the JWT extractor, authenticate the same token the extractor reads. [HTTP configuration](https://nestarc.dev/packages/tenancy/extractors)
+- **Prisma transaction wrappers.** If `tenancyTransactionCallback()` reports `Invalid tenant binding row count`, check that the wrapper returns the numeric result from Prisma's `$executeRaw`. [Binding results and audit transaction example](#tenant-scoping-an-audit-transaction)
+
+<a id="changes-in-0165"></a>
+<a id="changes-in-0164"></a>
+
+[0.16.6 changelog](./CHANGELOG.md#0166---2026-12-08) · [Candidate test results](./CHANGELOG.md#candidate-verification) · [0.16.5 changes](./CHANGELOG.md#0165---2026-11-26) · [0.16.4 changes](./CHANGELOG.md#0164---2026-11-14)
 
 <a id="prerequisites"></a>
 <a id="support-and-compatibility"></a>
 
 ## Requirements
 
-| Dependency | 0.16.5 requirement |
+| Dependency | 0.16.6 requirement |
 | --- | --- |
 | Node.js | `^22.23.4 \|\| ^24.22.1` |
 | NestJS | 10 or 11 |
@@ -110,7 +128,15 @@ npm install pg dotenv
 2. Register verified authentication before Nest initialization. Register `TenancyModule.forRoot({ tenantExtractor: 'X-Tenant-Id', onTenantResolved: ... })`, with a hook that checks the principal's tenant membership. HTTP identifiers use UUID-like validation by default; [slug identifiers require a validator](https://nestarc.dev/packages/tenancy/extractors#path-parameter).
 3. Apply `createPrismaTenancyExtension(tenancyService)` to the Prisma client and expose that extended client through your application provider. Keep the raw client private. See [Prisma configuration](https://nestarc.dev/packages/tenancy/installation).
 4. Query through the extended client. For multiple operations in one interactive transaction, use [`tenancyTransaction()`](https://nestarc.dev/packages/tenancy/installation#interactive-transactions) and only its callback client. Write required tenant fields explicitly there.
-5. Run [`doctor`](https://nestarc.dev/packages/tenancy/cli) against the applied policies with the same setting key and the runtime database role, then test tenant A/B and missing-context access. In unattended jobs, use the reviewed SQL from the setup step as input to `check`.
+5. After applying the reviewed SQL, run `doctor` with the runtime application role to inspect the live database. Add `--active` to check row visibility for two tenants and context cleanup after commit and rollback. Set `DATABASE_URL` to the runtime role's connection URL and supply the fully qualified table, role name and two distinct tenant IDs that each have rows. For the seeded quickstart, the command is
+
+   ```sh
+   npx @nestarc/tenancy doctor --table=public.projects --role=quickstart_app --active \
+     --tenant-a=11111111-1111-4111-8111-111111111111 \
+     --tenant-b=22222222-2222-4222-8222-222222222222
+   ```
+
+   If you configured a custom setting key, pass the same `--db-setting-key` to `check` and `doctor`. For a custom tenant column, also pass `--tenant-column` to `doctor`. [CLI guide](https://nestarc.dev/packages/tenancy/cli)
 
 ### Tenant-scoping an audit transaction
 
@@ -155,9 +181,15 @@ tenant or a setting already bound to another tenant. Keep one authorized tenant
 throughout the transaction. Supply tenant fields explicitly for inserts. The
 transaction owner controls commit, rollback and transaction options.
 
-If the owner wraps the Prisma transaction client, forward the numeric row count
-from `$executeRaw`. The binding statement must report one row for
-`tenancyTransactionCallback()` to run the business callback.
+If the owner wraps the Prisma transaction client, its `$executeRaw` method must
+return Prisma's numeric row count to `tenancyTransactionCallback()`.
+
+| Result from `$executeRaw` | What the transaction owner sees |
+| --- | --- |
+| Number `1` | Tenant binding succeeded. The helper runs the business callback on that transaction. |
+| Number `0` | The transaction is already bound to another tenant. The helper rejects before running the callback. |
+| Any other value, including `undefined` or the string `"1"` | The helper rejects with `Invalid tenant binding row count`. Check the wrapper's return value. |
+| Rejected promise | The original database error reaches the owner. |
 
 The example assumes an `Invoice` model with a soft-delete field, an installed
 audit table, and RLS policies enforced for the application role. Configure
@@ -167,22 +199,57 @@ For tenancy-owned transactions continue to use `tenancyTransaction()`.
 Run `npm run test:e2e:audit-lifecycle` with Docker to exercise the packaged
 candidate with `audit-log@0.7.0` and `soft-delete@0.7.5` against PostgreSQL.
 
-## How it works
+### Separating response caches during a rolling deployment
 
-```text
-Authenticated HTTP request + tenant claim
-  → TenantMiddleware extracts and validates the tenant ID
-    → AsyncLocalStorage establishes the tenant context
-      → onTenantResolved authorizes it against the verified principal
-        → TenancyGuard requires context for protected HTTP routes
-          → Extended Prisma model query
-            → transaction-local set_config() + query on the same transaction
-              → PostgreSQL RLS evaluates the configured policies
+When two response schemas share a cache store, give each schema its own tenant
+and shared prefixes. Add this provider to the module that provides
+`TenantCacheInterceptor` and imports your configured Nest `CacheModule`.
+
+```ts
+import {
+  TENANT_CACHE_INTERCEPTOR_OPTIONS,
+  type TenantCacheInterceptorOptions,
+} from '@nestarc/tenancy/cache';
+
+const responseSchema = 'v2';
+export const responseCacheOptions = {
+  provide: TENANT_CACHE_INTERCEPTOR_OPTIONS,
+  useValue: {
+    tenantPrefix: `products-tenant-${responseSchema}`,
+    sharedPrefix: `products-shared-${responseSchema}`,
+  } satisfies TenantCacheInterceptorOptions,
+};
 ```
 
-<a id="performance"></a>
+Use the same prefixes on instances serving the same schema. During rollout,
+`v1` and `v2` instances can serve the same route from separate cache entries,
+including routes marked with `@SharedTenantCache()`. For personalized responses,
+skip caching or include the verified user and relevant permissions in the base
+cache key. [Cache guide](https://nestarc.dev/packages/tenancy/caching)
 
-AsyncLocalStorage avoids Nest's `REQUEST`-scoped providers. The extension adds transaction/context-setting work; see [benchmark methodology and reproducible evidence](./benchmarks/README.md) for measuring it in your environment.
+## How it works
+
+In the Quick Start, the app checks whether the signed-in user belongs to the requested tenant. For an authorized read, the Prisma extension sets the tenant on the query's transaction, and PostgreSQL RLS filters the project rows. [Quick Start](./examples/quickstart/README.md)
+
+```mermaid
+flowchart TD
+    accTitle: Tenant-scoped project read in the Quick Start
+    accDescr: The app rejects a tenant membership mismatch with HTTP 403. For an authorized request, the Prisma extension binds the tenant and reads projects in one transaction. PostgreSQL returns rows for that tenant.
+    request["GET /projects"] --> auth["App authenticates the user"]
+    auth --> member{"AuthorizedTenantExtractor<br/>Is the user a member of the requested tenant?"}
+    member -->|No| forbidden["403 Forbidden"]
+    member -->|Yes| context["TenantMiddleware validates the tenant ID<br/>and establishes the AsyncLocalStorage context"]
+    context --> guard["TenancyGuard requires a tenant context"]
+    guard --> service["ProjectsService calls scoped.project.findMany()"]
+    service --> extension["Prisma tenancy extension starts a batch transaction"]
+    extension --> bind
+
+    subgraph tx["PostgreSQL · quickstart_app · one transaction"]
+        bind["set_config('app.current_tenant', tenantId, true)"]
+        bind --> read["Read projects under the tenant RLS policy"]
+    end
+    read --> rows["Return matching project rows"]
+```
 
 <a id="features"></a>
 <a id="api"></a>

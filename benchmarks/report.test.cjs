@@ -4,7 +4,48 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
+const { benchmarkDatabaseUrls } = require('./database.ts');
 const { analyze, parseOptions, writeReport } = require('./report.ts');
+
+const adminUrl = 'postgresql://owner:private-admin@localhost:55433/bench';
+const appUrl = 'postgresql://app_user:private-app@localhost:55433/bench';
+
+test('fixture connections require two explicit PostgreSQL URLs without ambiguous targets', () => {
+  const valid = { DATABASE_URL: adminUrl, APP_DATABASE_URL: appUrl };
+  assert.deepEqual(benchmarkDatabaseUrls(valid), { adminUrl, appUrl });
+  for (const name of ['DATABASE_URL', 'APP_DATABASE_URL']) {
+    for (const value of [undefined, '', 'private-malformed', 'mysql://user@localhost/bench',
+      'postgresql://localhost/bench', 'postgresql://user@localhost/', 'postgresql://user@/bench',
+      `${valid[name]}?host=other`, `${valid[name]}?port=1234`, `${valid[name]}?user=other`,
+      `${valid[name]}#ignored`]) {
+      assert.throws(() => benchmarkDatabaseUrls({ ...valid, [name]: value }), (error) => {
+        assert.match(error.message, new RegExp(name));
+        assert.doesNotMatch(String(error.stack), /private|postgresql:\/\//);
+        return true;
+      });
+    }
+  }
+});
+
+test('fixture connections compare host, port, database and role before setup', () => {
+  for (const value of [
+    appUrl.replace('localhost', '127.0.0.1'),
+    appUrl.replace('55433', '5432'),
+    appUrl.replace('/bench', '/Bench'),
+  ]) {
+    assert.throws(() => benchmarkDatabaseUrls({ DATABASE_URL: adminUrl, APP_DATABASE_URL: value }),
+      /same disposable PostgreSQL host, port and database/);
+  }
+  assert.throws(() => benchmarkDatabaseUrls({ DATABASE_URL: adminUrl, APP_DATABASE_URL: appUrl.replace('app_user', '%6Fwner') }),
+    /different admin and application roles/);
+  const defaultPort = benchmarkDatabaseUrls({
+    DATABASE_URL: 'postgres://owner@LOCALHOST/bench',
+    APP_DATABASE_URL: 'postgresql://app_user@localhost:5432/bench?sslmode=require',
+    PGPORT: '59999',
+  });
+  assert.equal(new URL(defaultPort.adminUrl).port, '5432');
+  assert.equal(new URL(defaultPort.appUrl).searchParams.get('sslmode'), 'require');
+});
 
 test('options require explicit fixture reset and reject invalid sample counts', () => {
   assert.equal(parseOptions([], {}).allowFixtureReset, false);
@@ -60,4 +101,19 @@ test('CLI refuses fixture reset before contacting a database', () => {
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Fixture reset requires --allow-fixture-reset/);
   assert.doesNotMatch(result.stdout + result.stderr, /secret|ECONNREFUSED|Setting up/);
+});
+
+test('CLI with reset consent rejects mismatched targets before connecting or modifying fixtures', () => {
+  const result = spawnSync(process.execPath, ['-r', 'ts-node/register', 'benchmarks/rls-overhead.ts', '--allow-fixture-reset'], {
+    cwd: path.join(__dirname, '..'),
+    encoding: 'utf8',
+    env: {
+      ...process.env, BENCH_OUTPUT: '',
+      DATABASE_URL: 'postgresql://owner:private-admin@127.0.0.1:1/admin_db',
+      APP_DATABASE_URL: 'postgresql://app_user:private-app@127.0.0.1:1/different_db',
+    },
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /same disposable PostgreSQL host, port and database/);
+  assert.doesNotMatch(result.stdout + result.stderr, /private-|ECONNREFUSED|Setting up/);
 });
