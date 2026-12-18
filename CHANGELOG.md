@@ -6,13 +6,15 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.16.7] - 2026-12-18
+
 ### NestJS compatibility and worker isolation
 
 - Extend the NestJS common and core peers to `^12.0.1`. Optional integrations
   accept `@nestjs/cache-manager` `^12.0.5` and `@nestjs/event-emitter` `^12.0.3`.
   Public declarations import `ModuleMetadata` from the NestJS common entry point.
   Use TypeScript NodeNext for NestJS 12. Published 0.16.6 retains its original peers.
-- Expand the [packed consumer checks](./README.md#unreleased-nestjs-12-compatibility)
+- Expand the [packed consumer checks](./README.md#nestjs-12-compatibility)
   to six NestJS and Prisma combinations, including CLI and testing exports.
 - Add a [worker example](./README.md#tenant-scoping-a-background-task) and database
   test for concurrent tenant binding, rejected contexts, rollback and pooled

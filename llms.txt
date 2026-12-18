@@ -2,7 +2,7 @@
 
 > Multi-tenancy for NestJS apps that share PostgreSQL tables and use Prisma. The module carries the authorized tenant ID to Prisma queries so PostgreSQL Row Level Security (RLS) can enforce tenant isolation.
 
-Published 0.16.6 declares NestJS 10 and 11. This checkout adds [unreleased NestJS 12 compatibility](./README.md#unreleased-nestjs-12-compatibility) with TypeScript NodeNext. Check the installed version with `npm ls @nestarc/tenancy` in the consuming app. Use that release's declarations and [changelog](./CHANGELOG.md) when reading examples.
+Version 0.16.7 supports NestJS 10 and 11 and adds [NestJS 12 compatibility](./README.md#nestjs-12-compatibility) with TypeScript NodeNext. Check the installed version with `npm ls @nestarc/tenancy` in the consuming app. Use that release's declarations and [changelog](./CHANGELOG.md) when reading examples.
 
 ## Start here
 

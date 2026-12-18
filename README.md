@@ -33,6 +33,13 @@ The list took longer with the extension in all four runs, by **0.122–0.208 ms*
 
 Use these figures to budget for warm, sequential reads. HTTP request handling, writes, and connection-pool contention under concurrent load require separate measurements. The reports include every timed call and the source hashes. [Reproduction steps](./benchmarks/README.md) · [Run 1](./benchmarks/results/0.16.6/run-1.json) · [Run 2](./benchmarks/results/0.16.6/run-2.json) · [Run 3](./benchmarks/results/0.16.6/run-3.json) · [Run 4](./benchmarks/results/0.16.6/run-4.json)
 
+## Changes in 0.16.7
+
+- NestJS 12 applications can use the [public types and optional integrations](#nestjs-12-compatibility) with TypeScript NodeNext. NestJS 10 and 11 remain supported.
+- The [background task example](#tenant-scoping-a-background-task) shows how to check the authorized tenant before binding an existing Prisma transaction.
+
+[0.16.7 changelog](./CHANGELOG.md#0167---2026-12-18)
+
 ## Changes in 0.16.6
 
 - **CI upgrade from 0.16.5.** Both `tenancy init` and `tenancy init --dry-run` exit with code 1 when standard input is not a terminal. Generate and review `tenancy-setup.sql` interactively. In CI, run `npx @nestarc/tenancy check` from the project directory to compare that file with the Prisma schema. [Setup and live database checks](#add-to-an-existing-app)
@@ -49,10 +56,10 @@ Use these figures to budget for warm, sequential reads. HTTP request handling, w
 
 ## Requirements
 
-| Dependency | 0.16.6 requirement |
+| Dependency | 0.16.7 requirement |
 | --- | --- |
 | Node.js | `^22.23.4 \|\| ^24.22.1` |
-| NestJS | 10 or 11 |
+| NestJS | 10, 11 or `^12.0.1` |
 | Prisma | 6 or 7; the example uses Prisma 7 with `@prisma/adapter-pg` |
 | Database | PostgreSQL with RLS enabled; use a supported, patched release |
 
@@ -63,10 +70,10 @@ Published `0.16.1` retains its original engine metadata, but applications using 
 upgrade their Node runtime and HTTP parser dependencies. See the
 [runtime and parser security guidance](https://nestarc.dev/packages/tenancy/migration#patch-the-runtime-and-http-parsers).
 
-### Unreleased NestJS 12 compatibility
+### NestJS 12 compatibility
 
-This checkout adds NestJS `^12.0.1` for both `@nestjs/common` and `@nestjs/core`.
-The published 0.16.6 tarball still declares NestJS 10 and 11. For NestJS 12,
+Version 0.16.7 adds NestJS `^12.0.1` for both `@nestjs/common` and `@nestjs/core`.
+Version 0.16.6 declares NestJS 10 and 11. For NestJS 12,
 use TypeScript's `NodeNext` module and resolution settings. NestJS 12 ships
 ES modules and the older `Node16` compiler mode rejects the CommonJS consumer's
 type imports. The package keeps its existing CommonJS entry points.
