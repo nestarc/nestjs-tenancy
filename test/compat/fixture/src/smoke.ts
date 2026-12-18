@@ -20,6 +20,7 @@ import {
   type TenantValidationFailedEvent,
 } from '@nestarc/tenancy';
 import { loadOptionalRuntime } from './optional-runtime';
+import { withTenant } from '@nestarc/tenancy/testing';
 
 type PrismaExtension = ReturnType<typeof Prisma.defineExtension>;
 
@@ -114,8 +115,8 @@ function acceptPrismaExtension(
 
 async function main(): Promise<void> {
   const nestMajor = Number(process.env.TENANCY_COMPAT_NEST_MAJOR);
-  if (nestMajor !== 10 && nestMajor !== 11) {
-    throw new Error('TENANCY_COMPAT_NEST_MAJOR must be 10 or 11');
+  if (![10, 11, 12].includes(nestMajor)) {
+    throw new Error('TENANCY_COMPAT_NEST_MAJOR must be 10, 11 or 12');
   }
   verifyNestMiddlewarePath(nestMajor);
 
@@ -173,6 +174,10 @@ async function main(): Promise<void> {
 
     const context = moduleRef.get(TenancyContext);
     const service = moduleRef.get(TenancyService);
+    const testTenant = await withTenant('test-tenant', () => service.getCurrentTenantOrThrow());
+    if (testTenant !== 'test-tenant' || context.getTenantId() !== null) {
+      throw new Error('Testing subpath did not isolate the tenant context');
+    }
     const extension = acceptPrismaExtension(
       createPrismaTenancyExtension(service, deprecatedExtensionOptions),
     );

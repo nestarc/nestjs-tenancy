@@ -78,6 +78,7 @@ const REQUIRED_PUBLISH_NEEDS = [
 ] as const;
 const REQUIRED_MATRIX_CARDINALITY = {
   ...PRE_REFACTOR_GRAPH.matrixCardinality,
+  compat: 6,
   documentation: 1,
   'ecosystem-modern-e2e': 1,
 } as const;
@@ -108,6 +109,7 @@ const GATE_RUN_COMMANDS = {
   documentation: ['npm ci', 'npm run test:docs:e2e'],
   e2e: [
     'npm ci',
+    'npm run test:compat:postgres',
     'npx prisma generate --schema=test/e2e/schema.prisma',
     'npx jest --config test/e2e/jest.e2e.config.ts --runInBand',
   ],
@@ -362,6 +364,8 @@ describe('shared validation workflow', () => {
       'nest10-prisma7',
       'nest11-prisma6',
       'nest11-prisma7',
+      'nest12-prisma6',
+      'nest12-prisma7',
     ]);
     expect(declaredPrismaVersions).toEqual([
       '^7.10.1',
@@ -377,7 +381,7 @@ describe('shared validation workflow', () => {
     expect(prismaVersions).toEqual(['6.19.3', '7.10.1']);
     expect(actualCardinality).toEqual(REQUIRED_MATRIX_CARDINALITY);
     expect(Object.values(actualCardinality).reduce((a, b) => a + b, 0)).toBe(
-      15,
+      17,
     );
     expect(sourceGates).not.toMatch(/^ {8}exclude:/m);
     expect(compat).not.toMatch(/^ {8}(include|exclude):/m);

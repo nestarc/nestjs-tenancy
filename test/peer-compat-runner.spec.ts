@@ -8,13 +8,13 @@ const {
 } = require('../scripts/test-peer-compat');
 
 describe('packed consumer peer compatibility runner', () => {
-  it('defines the complete Nest 10/11 and Prisma 6/7 cross-product', () => {
+  it('defines the complete Nest 10/11/12 and Prisma 6/7 cross-product', () => {
     expect(
       COMPATIBILITY_LANES.map(
         (lane: { nestMajor: number; prismaMajor: number }) =>
           `${lane.nestMajor}/${lane.prismaMajor}`,
       ),
-    ).toEqual(['10/6', '10/7', '11/6', '11/7']);
+    ).toEqual(['10/6', '10/7', '11/6', '11/7', '12/6', '12/7']);
   });
 
   it('uses strict npm install without peer-dependency bypass flags', () => {
@@ -54,6 +54,12 @@ describe('packed consumer peer compatibility runner', () => {
       keyv: '5.6.0',
     });
     expect(current.reflectMetadataVersion).toBe('0.2.2');
+    const [nest12] = selectCompatibilityLanes(['--lane', 'nest12-prisma7']);
+    expect(nest12.optionalPeers).toEqual({
+      '@nestjs/cache-manager': '12.0.5',
+      '@nestjs/event-emitter': '12.0.3',
+      'cache-manager': '7.2.8',
+    });
   });
 
   it('builds an exact consumer manifest around the packed tarball', () => {

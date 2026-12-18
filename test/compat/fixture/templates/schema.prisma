@@ -1,0 +1,17 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated"
+  moduleFormat = "cjs"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Task {
+  tenantId String @map("tenant_id") @id
+  writes   Int
+
+  @@map("worker_tasks")
+}

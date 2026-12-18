@@ -7,6 +7,11 @@ const { execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const {
+  assertCachePeersAbsent,
+  assertInstalledPackageShape,
+  assertPackagedBin,
+} = require('./test-package-consumer');
 
 const FIXTURE_DIRECTORY = path.join('test', 'compat', 'fixture');
 const INSTALL_ARGS = [
@@ -73,6 +78,35 @@ const COMPATIBILITY_LANES = [
     optionalPeers: {
       '@nestjs/cache-manager': '3.1.3',
       '@nestjs/event-emitter': '3.1.0',
+      'cache-manager': '7.2.8',
+    },
+    supportingDependencies: {
+      cacheable: '2.5.0',
+      keyv: '5.6.0',
+    },
+  },
+  {
+    id: 'nest12-prisma6',
+    nestMajor: 12,
+    nestVersion: '12.0.1',
+    prismaMajor: 6,
+    prismaVersion: '6.19.3',
+    reflectMetadataVersion: '0.2.2',
+    optionalPeerProfile: 'none',
+    optionalPeers: {},
+    supportingDependencies: {},
+  },
+  {
+    id: 'nest12-prisma7',
+    nestMajor: 12,
+    nestVersion: '12.7.2',
+    prismaMajor: 7,
+    prismaVersion: '7.10.1',
+    reflectMetadataVersion: '0.2.2',
+    optionalPeerProfile: 'nest12',
+    optionalPeers: {
+      '@nestjs/cache-manager': '12.0.5',
+      '@nestjs/event-emitter': '12.0.3',
       'cache-manager': '7.2.8',
     },
     supportingDependencies: {
@@ -205,7 +239,7 @@ function strictInstallEnvironment(temporaryDirectory) {
   };
 }
 
-function runLane(workspaceDirectory, temporaryDirectory, tarballPath, lane) {
+function runLane(workspaceDirectory, temporaryDirectory, tarballPath, lane, databaseUrl) {
   const consumerDirectory = path.join(temporaryDirectory, lane.id);
 
   try {
@@ -226,6 +260,24 @@ function runLane(workspaceDirectory, temporaryDirectory, tarballPath, lane) {
     const manifestPath = path.join(consumerDirectory, 'package.json');
     const baseManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     const manifest = createConsumerManifest(baseManifest, lane, tarballPath);
+    if (lane.nestMajor === 12) {
+      // NodeNext models Node's require(ESM) support for Nest 12.
+      const configPath = path.join(consumerDirectory, 'tsconfig.json');
+      const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      config.compilerOptions.module = 'NodeNext';
+      config.compilerOptions.moduleResolution = 'NodeNext';
+      fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+    }
+    if (databaseUrl) {
+      manifest.dependencies['@prisma/adapter-pg'] = lane.prismaVersion;
+      manifest.dependencies.pg = '8.20.0';
+      manifest.devDependencies.prisma = lane.prismaVersion;
+      manifest.devDependencies['@types/pg'] = '8.20.0';
+      fs.copyFileSync(
+        path.join(consumerDirectory, 'templates', 'background.ts'),
+        path.join(consumerDirectory, 'src', 'background.ts'),
+      );
+    }
     fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 
     console.log(
@@ -238,7 +290,17 @@ function runLane(workspaceDirectory, temporaryDirectory, tarballPath, lane) {
       env: strictInstallEnvironment(temporaryDirectory),
     });
     assertInstalledVersions(consumerDirectory, lane);
+    const shape = assertInstalledPackageShape(consumerDirectory);
+    assertPackagedBin(consumerDirectory, shape);
+    if (lane.optionalPeerProfile === 'none') {
+      assertCachePeersAbsent(consumerDirectory, shape.packageDirectory);
+    }
     run('npm', ['ls', '--depth=0'], { cwd: consumerDirectory });
+    if (databaseUrl) {
+      run('npm', ['exec', '--offline', '--', 'prisma', 'generate', '--schema=templates/schema.prisma'], {
+        cwd: consumerDirectory,
+      });
+    }
     run('npm', ['run', 'typecheck'], { cwd: consumerDirectory });
     run('npm', ['run', 'build'], { cwd: consumerDirectory });
     run('npm', ['run', 'smoke'], {
@@ -249,6 +311,12 @@ function runLane(workspaceDirectory, temporaryDirectory, tarballPath, lane) {
         TENANCY_COMPAT_OPTIONAL_PEERS: lane.optionalPeerProfile,
       },
     });
+    if (databaseUrl) {
+      run(process.execPath, ['dist/background.js'], {
+        cwd: consumerDirectory,
+        env: { ...process.env, TENANCY_TEST_DATABASE_URL: databaseUrl },
+      });
+    }
   } finally {
     fs.rmSync(consumerDirectory, { recursive: true, force: true });
   }
@@ -256,7 +324,13 @@ function runLane(workspaceDirectory, temporaryDirectory, tarballPath, lane) {
 
 function main(args = process.argv.slice(2)) {
   const workspaceDirectory = path.resolve(__dirname, '..');
-  const lanes = selectCompatibilityLanes(args);
+  const postgres = args.at(-1) === '--postgres';
+  const lanes = selectCompatibilityLanes(postgres ? args.slice(0, -1) : args);
+  const databaseUrl = postgres ? process.env.TENANCY_TEST_DATABASE_URL : undefined;
+  delete process.env.TENANCY_TEST_DATABASE_URL;
+  if (postgres && (lanes.length !== 1 || lanes[0].id !== 'nest12-prisma7' || !databaseUrl)) {
+    throw new Error('--postgres requires --lane nest12-prisma7 and TENANCY_TEST_DATABASE_URL');
+  }
   const temporaryDirectory = fs.mkdtempSync(
     path.join(os.tmpdir(), 'nestarc-tenancy-peer-compat-'),
   );
@@ -264,7 +338,7 @@ function main(args = process.argv.slice(2)) {
   try {
     const tarballPath = packPackage(workspaceDirectory, temporaryDirectory);
     for (const lane of lanes) {
-      runLane(workspaceDirectory, temporaryDirectory, tarballPath, lane);
+      runLane(workspaceDirectory, temporaryDirectory, tarballPath, lane, databaseUrl);
     }
     console.log(
       `[peer-compat] ${lanes.map(({ id }) => id).join(', ')} passed`,

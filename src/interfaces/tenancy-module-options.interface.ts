@@ -1,5 +1,4 @@
-import type { FactoryProvider, Type } from '@nestjs/common';
-import type { ModuleMetadata } from '@nestjs/common/interfaces';
+import type { FactoryProvider, ModuleMetadata, Type } from '@nestjs/common';
 import { TenancyRequest, TenancyResponse } from './tenancy-request.interface';
 import { TenantExtractor } from './tenant-extractor.interface';
 import type { TenantContextDiagnosticsOptions } from '../diagnostics/tenant-context-diagnostics';

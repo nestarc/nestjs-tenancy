@@ -63,6 +63,30 @@ Published `0.16.1` retains its original engine metadata, but applications using 
 upgrade their Node runtime and HTTP parser dependencies. See the
 [runtime and parser security guidance](https://nestarc.dev/packages/tenancy/migration#patch-the-runtime-and-http-parsers).
 
+### Unreleased NestJS 12 compatibility
+
+This checkout adds NestJS `^12.0.1` for both `@nestjs/common` and `@nestjs/core`.
+The published 0.16.6 tarball still declares NestJS 10 and 11. For NestJS 12,
+use TypeScript's `NodeNext` module and resolution settings. NestJS 12 ships
+ES modules and the older `Node16` compiler mode rejects the CommonJS consumer's
+type imports. The package keeps its existing CommonJS entry points.
+
+`npm run test:compat` installs the local tarball with strict peer resolution,
+checks declarations with TypeScript 5.9.3 and `skipLibCheck: false`, and exercises
+Nest initialization, tenant context, the CLI and the installed optional integrations.
+
+| NestJS | Prisma client | TypeScript mode | Cache and event packages |
+| --- | --- | --- | --- |
+| 10.4.22 | 6.19.3 | Node16 | Both Nest integrations at 2.0.0, cache-manager 5.0.0 |
+| 10.4.22 | 7.10.1 | Node16 | Omitted |
+| 11.2.1 | 6.19.3 | Node16 | Omitted |
+| 11.2.1 | 7.10.1 | Node16 | @nestjs/cache-manager 3.1.3, @nestjs/event-emitter 3.1.0, cache-manager 7.2.8 |
+| 12.0.1 | 6.19.3 | NodeNext | Omitted |
+| 12.7.2 | 7.10.1 | NodeNext | @nestjs/cache-manager 12.0.5, @nestjs/event-emitter 12.0.3, cache-manager 7.2.8 |
+
+The six lanes use a simulated transaction client. The separate [worker test](#tenant-scoping-a-background-task)
+uses a generated Prisma 7 client and PostgreSQL with the last combination.
+
 ## Quick Start
 
 Run the [complete NestJS + Prisma example](./examples/quickstart/README.md). It includes a Prisma schema, dedicated application database role, RLS SQL, two seeded tenants, authentication middleware, membership authorization, Prisma provider, and GET/POST controllers.
@@ -198,6 +222,44 @@ For tenancy-owned transactions continue to use `tenancyTransaction()`.
 
 Run `npm run test:e2e:audit-lifecycle` with Docker to exercise the packaged
 candidate with `audit-log@0.7.0` and `soft-delete@0.7.5` against PostgreSQL.
+
+### Tenant-scoping a background task
+
+Have the host recheck the principal's membership and permission for the task
+before each attempt. Establish the authorized tenant with `context.run(tenantId, callback)`
+using the injected `TenancyContext`. Treat the task's recorded tenant as an
+independent value to compare. Never establish the context from a queue payload
+or a tool argument.
+
+```ts
+import { TenancyService, tenancyTransactionCallback } from '@nestarc/tenancy';
+import type { Prisma, PrismaClient } from './generated/client';
+
+export async function runTask<T>(
+  prisma: PrismaClient,
+  service: TenancyService,
+  taskTenant: string,
+  work: (tx: Prisma.TransactionClient) => Promise<T>,
+): Promise<T> {
+  const authorized = service.getCurrentTenant();
+  if (!authorized || service.isTenantBypassed() || authorized !== taskTenant) {
+    throw new Error('Unauthorized worker context');
+  }
+  return prisma.$transaction(tenancyTransactionCallback(service, work));
+}
+```
+
+Use a raw Prisma client and run every query on the supplied transaction.
+If a lifecycle service owns the transaction, pass it the wrapped callback
+instead of opening a second transaction. Await all work before leaving the
+context. A rejected attempt must leave no committed business changes.
+
+To reproduce the database test, set `TENANCY_TEST_DATABASE_URL` to a disposable
+local PostgreSQL database named `tenancy_test` using its setup administrator,
+then run `npm run test:compat:postgres` from the checkout. The test creates
+and removes a random schema and a restricted login. Two concurrent workers
+run under forced RLS. The test checks missing, mismatched and bypassed contexts,
+conflicting transaction settings, rollback and reuse of both pool connections.
 
 ### Separating response caches during a rolling deployment
 

@@ -360,6 +360,7 @@ module.exports = {
   PACKAGE_CONSUMER_PROFILES,
   assertCachePeersAbsent,
   assertInstalledPackageShape,
+  assertPackagedBin,
   createConsumerManifest,
   main,
   normalizePackagePath,
