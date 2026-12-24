@@ -106,7 +106,13 @@ const GATE_RUN_COMMANDS = {
   ],
   compat: ['npm ci', 'npm run test:compat -- --lane ${{ matrix.lane }}'],
   'package-smoke': ['npm ci', 'npm run test:package'],
-  documentation: ['npm ci', 'npm run test:docs:e2e'],
+  documentation: [
+    'npm ci',
+    'npm run test:docs:e2e',
+    'npm run starter -- "$RUNNER_TEMP/tenancy-starter"',
+    'npm ci --strict-peer-deps',
+    'npm test',
+  ],
   e2e: [
     'npm ci',
     'npm run test:compat:postgres',
@@ -520,6 +526,14 @@ describe('shared validation workflow', () => {
     expect(packageManifest.scripts['lint:typed']).toBe(
       'eslint --config eslint.typed.config.mjs src/ test/',
     );
+  });
+
+  it('installs and tests the generated starter outside the source checkout', () => {
+    const steps = readSteps(readJobBlock(ciWorkflow, 'documentation'));
+    for (const command of ['npm ci --strict-peer-deps', 'npm test']) {
+      const step = steps.find((candidate) => candidate.run === command);
+      expect(step?.block).toContain('working-directory: ${{ runner.temp }}/tenancy-starter');
+    }
   });
 
   it('preserves the expanded release job and publish dependency graph', () => {

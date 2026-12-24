@@ -69,6 +69,7 @@
     "lint": "eslint src/ test/",
     "lint:typed": "eslint --config eslint.typed.config.mjs src/ test/",
     "prepack": "npm run build",
+    "starter": "node scripts/create-starter.mjs",
     "example:quickstart:setup": "node scripts/quickstart.js setup",
     "example:quickstart:start": "node scripts/quickstart.js start",
     "test:docs": "node scripts/test-docs.js",
