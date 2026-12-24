@@ -14,7 +14,22 @@ Alice and Bob run [the same query](./examples/quickstart/app.ts). Each sees only
 
 The NestJS app [checks tenant membership](./examples/quickstart/auth.ts) before the query runs. `@nestarc/tenancy` sets the authorized tenant on the Prisma transaction, and [PostgreSQL row-level security (RLS)](./examples/quickstart/setup.sql) filters the rows.
 
-**[Run the demo](#quick-start)** · [Add to an existing app](#add-to-an-existing-app) · [Requirements](#requirements) · [Benchmarks](#performance) · [API reference](#usage-reference) · [Docs](https://nestarc.dev/packages/tenancy/)
+**[Create a NestJS 12 starter](#standalone-starter)** · [Run the repository demo](#quick-start) · [Add to an existing app](#add-to-an-existing-app) · [Requirements](#requirements) · [Benchmarks](#performance) · [API reference](#usage-reference) · [Docs](https://nestarc.dev/packages/tenancy/)
+
+## Standalone starter
+
+Create an independent NestJS 12 app using `@nestarc/tenancy@0.16.7` from npm, Prisma 7 and PostgreSQL 16. Use [a supported Node.js version](#requirements), npm and Docker Compose. The generator runs without installing this repository's dependencies.
+
+```sh
+git clone --depth 1 https://github.com/nestarc/nestjs-tenancy.git
+cd nestjs-tenancy
+npm run starter -- ../my-tenancy-api
+cd ../my-tenancy-api
+npm ci
+npm start
+```
+
+Startup checks the three requests below and leaves the API running on `127.0.0.1:3000`. Press Ctrl+C to discard the temporary database. Use `npm test` in the new folder for a one-shot isolation test including writes. The [starter walkthrough](./examples/starter/README.md) explains the demo credentials and what to replace in your app.
 
 ## Quick Start
 
@@ -74,6 +89,8 @@ The first command checks documentation links, types, and HTTP contracts; the sec
 <a id="installation"></a>
 
 ## Add to an existing app
+
+Using HttpOnly sessions? Follow the [session cookie example](https://nestarc.dev/packages/tenancy/extractors#session-cookie-and-tenant-selection) to verify membership before resolving the tenant.
 
 If your NestJS app already uses a supported Prisma 6 or 7 client with PostgreSQL, add tenancy and check the versions resolved in your app:
 

@@ -114,6 +114,15 @@ jobs:
       - run: npm ci
       - run: npm run test:docs:e2e
 
+      - name: Generate the standalone NestJS 12 starter
+        run: npm run starter -- "$RUNNER_TEMP/tenancy-starter"
+      - name: Install the published package with strict peers
+        run: npm ci --strict-peer-deps
+        working-directory: ${{ runner.temp }}/tenancy-starter
+      - name: Verify isolated reads and writes in the starter
+        run: npm test
+        working-directory: ${{ runner.temp }}/tenancy-starter
+
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 15

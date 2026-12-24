@@ -6,6 +6,7 @@ Version 0.16.7 supports NestJS 10 and 11 and adds [NestJS 12 compatibility](./RE
 
 ## Start here
 
+- [Generate a standalone NestJS 12 app](./README.md#standalone-starter) — from the repository, create an independent project pinned to the published npm package. Run `npm test` in the generated project to exercise isolated reads and writes.
 - [Add to an existing NestJS app](./README.md#add-to-an-existing-app) — install `@nestarc/tenancy`, configure the runtime database role, and register the Prisma extension. Check the [Node.js, NestJS, and Prisma requirements](./README.md#requirements) first.
 - [Consumer integration guide](https://nestarc.dev/packages/tenancy/agent-guide) — follow the versioned setup sequence and validate access for two tenants.
 - [Run the quickstart](./README.md#quick-start) — use a repository checkout and Docker to run the example with seeded data. The [example walkthrough](./examples/quickstart/README.md) includes the expected success, 401, and 403 responses.
