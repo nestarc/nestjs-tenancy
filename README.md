@@ -1,4 +1,4 @@
-# @nestarc/tenancy — NestJS multi-tenancy with PostgreSQL RLS and Prisma
+# @nestarc/tenancy
 
 [![npm version](https://img.shields.io/npm/v/@nestarc/tenancy.svg)](https://www.npmjs.com/package/@nestarc/tenancy)
 [![npm downloads](https://img.shields.io/npm/dm/@nestarc/tenancy.svg)](https://www.npmjs.com/package/@nestarc/tenancy)
@@ -6,106 +6,21 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Docs](https://img.shields.io/badge/docs-nestarc.dev-blue.svg)](https://nestarc.dev/packages/tenancy/)
 
-A NestJS module that carries an authorized tenant ID through AsyncLocalStorage and sets PostgreSQL transaction-local context for Prisma model queries. PostgreSQL Row Level Security (RLS) policies then enforce which tenant's rows the database role may read or write.
+**Multi-tenancy for NestJS, Prisma, and PostgreSQL.** What happens if you leave the tenant filter out of `findMany()`?
 
-[Quick Start](#quick-start) · [Existing app setup](#add-to-an-existing-app) · [Benchmarks](#performance) · [Usage reference](#usage-reference) · [Compatibility](https://nestarc.dev/packages/tenancy/migration) · [AI agent guide](https://nestarc.dev/packages/tenancy/agent-guide) · [Official docs](https://nestarc.dev/packages/tenancy/)
+[![The same GET /projects returns only Alice's project for Alice and Bob's project for Bob. NestJS returns 403 when Alice requests Bob's tenant.](./assets/tenancy-demo.gif)](#quick-start)
 
-<a id="performance"></a>
+Alice and Bob run [the same query](./examples/quickstart/app.ts). Each sees only their own tenant's rows.
 
-## Benchmarks
+The NestJS app [checks tenant membership](./examples/quickstart/auth.ts) before the query runs. `@nestarc/tenancy` sets the authorized tenant on the Prisma transaction, and [PostgreSQL row-level security (RLS)](./examples/quickstart/setup.sql) filters the rows.
 
-How much latency does the Prisma extension add if your app already uses PostgreSQL RLS? We compared the default 0.16.6 extension with a hand-written Prisma transaction that sets the tenant with `set_config()` and issues the same read. Both paths use the same application role, connection pool, and active tenant context. Timings include the database round trips and the time Prisma takes to return the rows.
-
-| Prisma read | Manual mean | Extension mean | Mean difference | Manual p95 | Extension p95 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Primary key, 1 row (`findUnique`) | 2.161 ms | 2.183 ms | +0.022 ms (+1.01%) | 3.275 ms | 3.355 ms |
-| Tenant list, 402 rows (`findMany`) | 2.691 ms | 2.840 ms | +0.149 ms (+5.55%) | 4.084 ms | 4.601 ms |
-
-The list took longer with the extension in all four runs, by **0.122–0.208 ms** on average. The primary-key difference ranged from **−0.021 to +0.059 ms** across runs, so its direction varied. For teams moving from application-level tenant filters to database-enforced isolation, a separate reference query returned the same 402 rows in **1.155 ms** on average. That query used an admin role with an explicit tenant filter and bypassed RLS. The 2.840 ms extension timing includes the transaction and tenant binding needed by the application role.
-
-| Measurement environment | Configuration |
-| --- | --- |
-| Source | 2026-12-08, local 0.16.6 release candidate based on `c6283f5`, with uncommitted changes. All four reports have identical source hashes. |
-| Host and database | Apple M1 Pro (10 cores, 16 GiB), macOS 27.2.1 arm64. Node ran on the host and connected over loopback to PostgreSQL 16.15 in Docker. |
-| Client | Node.js 24.22.1, Prisma Client and `@prisma/adapter-pg` 7.10.1 |
-| Data | 1,005 users across 3 tenants. The same tenant's 402 rows and the same primary key were used in every run. |
-| Sampling | 4 fresh Node processes, run sequentially. Each path had 50 warmup calls and 500 timed calls per process. The two paths alternated order, with one query in flight. Mean and nearest-rank p95 use all 2,000 timed calls per path. |
-
-Use these figures to budget for warm, sequential reads. HTTP request handling, writes, and connection-pool contention under concurrent load require separate measurements. The reports include every timed call and the source hashes. [Reproduction steps](./benchmarks/README.md) · [Run 1](./benchmarks/results/0.16.6/run-1.json) · [Run 2](./benchmarks/results/0.16.6/run-2.json) · [Run 3](./benchmarks/results/0.16.6/run-3.json) · [Run 4](./benchmarks/results/0.16.6/run-4.json)
-
-## Changes in 0.16.7
-
-- NestJS 12 applications can use the [public types and optional integrations](#nestjs-12-compatibility) with TypeScript NodeNext. NestJS 10 and 11 remain supported.
-- The [background task example](#tenant-scoping-a-background-task) shows how to check the authorized tenant before binding an existing Prisma transaction.
-
-[0.16.7 changelog](./CHANGELOG.md#0167---2026-12-18)
-
-## Changes in 0.16.6
-
-- **CI upgrade from 0.16.5.** Both `tenancy init` and `tenancy init --dry-run` exit with code 1 when standard input is not a terminal. Generate and review `tenancy-setup.sql` interactively. In CI, run `npx @nestarc/tenancy check` from the project directory to compare that file with the Prisma schema. [Setup and live database checks](#add-to-an-existing-app)
-- **Generated HTTP setup.** Every extractor example checks the authenticated user's membership in the selected tenant. Register authentication before Nest initializes. For the JWT extractor, authenticate the same token the extractor reads. [HTTP configuration](https://nestarc.dev/packages/tenancy/extractors)
-- **Prisma transaction wrappers.** If `tenancyTransactionCallback()` reports `Invalid tenant binding row count`, check that the wrapper returns the numeric result from Prisma's `$executeRaw`. [Binding results and audit transaction example](#tenant-scoping-an-audit-transaction)
-
-<a id="changes-in-0165"></a>
-<a id="changes-in-0164"></a>
-
-[0.16.6 changelog](./CHANGELOG.md#0166---2026-12-08) · [Candidate test results](./CHANGELOG.md#candidate-verification) · [0.16.5 changes](./CHANGELOG.md#0165---2026-11-26) · [0.16.4 changes](./CHANGELOG.md#0164---2026-11-14)
-
-<a id="prerequisites"></a>
-<a id="support-and-compatibility"></a>
-
-## Requirements
-
-| Dependency | 0.16.7 requirement |
-| --- | --- |
-| Node.js | `^22.23.4 \|\| ^24.22.1` |
-| NestJS | 10, 11 or `^12.0.1` |
-| Prisma | 6 or 7; the example uses Prisma 7 with `@prisma/adapter-pg` |
-| Database | PostgreSQL with RLS enabled; use a supported, patched release |
-
-[Supported releases and migration steps](https://nestarc.dev/packages/tenancy/migration) are documented separately; the [CI workflow](https://github.com/nestarc/nestjs-tenancy/blob/main/.github/workflows/ci.yml) defines the exact verification lanes. Security fixes cover the latest published minor line; see [SECURITY.md](./SECURITY.md).
-
-The Node.js minimum is a **0.16.2 security change**.
-Published `0.16.1` retains its original engine metadata, but applications using it should also
-upgrade their Node runtime and HTTP parser dependencies. See the
-[runtime and parser security guidance](https://nestarc.dev/packages/tenancy/migration#patch-the-runtime-and-http-parsers).
-
-### NestJS 12 compatibility
-
-Version 0.16.7 adds NestJS `^12.0.1` for both `@nestjs/common` and `@nestjs/core`.
-Version 0.16.6 declares NestJS 10 and 11. For NestJS 12,
-use TypeScript's `NodeNext` module and resolution settings. NestJS 12 ships
-ES modules and the older `Node16` compiler mode rejects the CommonJS consumer's
-type imports. The package keeps its existing CommonJS entry points.
-
-`npm run test:compat` installs the local tarball with strict peer resolution,
-checks declarations with TypeScript 5.9.3 and `skipLibCheck: false`, and exercises
-Nest initialization, tenant context, the CLI and the installed optional integrations.
-
-| NestJS | Prisma client | TypeScript mode | Cache and event packages |
-| --- | --- | --- | --- |
-| 10.4.22 | 6.19.3 | Node16 | Both Nest integrations at 2.0.0, cache-manager 5.0.0 |
-| 10.4.22 | 7.10.1 | Node16 | Omitted |
-| 11.2.1 | 6.19.3 | Node16 | Omitted |
-| 11.2.1 | 7.10.1 | Node16 | @nestjs/cache-manager 3.1.3, @nestjs/event-emitter 3.1.0, cache-manager 7.2.8 |
-| 12.0.1 | 6.19.3 | NodeNext | Omitted |
-| 12.7.2 | 7.10.1 | NodeNext | @nestjs/cache-manager 12.0.5, @nestjs/event-emitter 12.0.3, cache-manager 7.2.8 |
-
-The six lanes use a simulated transaction client. The separate [worker test](#tenant-scoping-a-background-task)
-uses a generated Prisma 7 client and PostgreSQL with the last combination.
+**[Run the demo](#quick-start)** · [Add to an existing app](#add-to-an-existing-app) · [Requirements](#requirements) · [Benchmarks](#performance) · [API reference](#usage-reference) · [Docs](https://nestarc.dev/packages/tenancy/)
 
 ## Quick Start
 
-Run the [complete NestJS + Prisma example](./examples/quickstart/README.md). It includes a Prisma schema, dedicated application database role, RLS SQL, two seeded tenants, authentication middleware, membership authorization, Prisma provider, and GET/POST controllers.
+You'll need [Node.js](#requirements) (`^22.23.4` or `^24.22.1`), npm, and Docker Compose. The [example](./examples/quickstart/README.md) starts a disposable PostgreSQL database on port `5434` and serves the API on port `3000`.
 
-The commands below run the example from the repository's default branch and require Node.js and Docker.
-To reproduce the example for an installed package, run `npm ls @nestarc/tenancy` in your app
-and clone the matching Git tag (for example, add `--branch v0.16.5` to `git clone` for version 0.16.5).
-
-If you use nvm, run `nvm install` and `nvm use` after entering the checkout and
-before `npm ci`; `.nvmrc` selects Node.js 24.22.1. Check `node --version` in the
-shell that starts the application. Repository installs enforce the supported
-engine range through `.npmrc`.
+**1. Start the app** in a terminal. If you use nvm, run `nvm install` and `nvm use` after entering the repository, before `npm ci`.
 
 ```bash
 git clone https://github.com/nestarc/nestjs-tenancy.git
@@ -115,17 +30,35 @@ npm run example:quickstart:setup
 npm run example:quickstart:start
 ```
 
-In another terminal:
+**2. Compare three requests** in a second terminal (Bash or Zsh). The demo database contains two projects, one per tenant.
 
 ```bash
-curl http://localhost:3000/projects \
-  -H 'Authorization: Bearer demo-alice' \
-  -H 'X-Tenant-Id: 11111111-1111-4111-8111-111111111111'
+tenant_a=11111111-1111-4111-8111-111111111111
+tenant_b=22222222-2222-4222-8222-222222222222
+
+list_projects() {
+  curl -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/projects \
+    -H "Authorization: Bearer demo-$1" \
+    -H "X-Tenant-Id: $2"
+}
+
+list_projects alice "$tenant_a"  # 200  Alice project
+list_projects bob   "$tenant_b"  # 200  Bob project
+list_projects alice "$tenant_b"  # 403  Forbidden
 ```
 
-The response contains Alice's seeded project. Alice's token with Bob's tenant ID (`22222222-2222-4222-8222-222222222222`) returns **403**. A missing or invalid demo credential returns **401**. See the example for write requests, reset/cleanup commands, and expected responses.
+The first two requests each return one row. Repeat Alice's first request with Bob's tenant ID and NestJS returns `403` before Prisma runs. Missing or invalid credentials return `401`.
 
-**A tenant header is a claim, not proof of access.** The demo tokens are local fixtures. For production, replace them with your authentication provider and verify that the authenticated principal may access the resolved tenant. Register authentication with `app.use(...)` before Nest initialization so `onTenantResolved` receives the verified principal; importing an auth module first does not ensure that order. [Authentication and adapter guide](https://nestarc.dev/packages/tenancy/extractors#authentication-before-tenant-extraction)
+If this example helped you test tenant isolation, **[star the repository](https://github.com/nestarc/nestjs-tenancy)** to find it again.
+
+Stop the server with Ctrl+C. From the repository root, remove the demo database with `docker compose -f examples/quickstart/compose.yaml -p tenancy-quickstart down --volumes`. See the [walkthrough](./examples/quickstart/README.md) for write requests and cleanup details.
+
+**Before using this in your app**, replace the demo tokens with your own authentication and verify membership for every selected tenant. Register authentication with `app.use(...)` before Nest initialization so `onTenantResolved` receives the verified principal. Importing an auth module first does not ensure that order. [Authentication and adapter guide](https://nestarc.dev/packages/tenancy/extractors#authentication-before-tenant-extraction)
+
+<details>
+<summary>Verify the example or reproduce a specific release</summary>
+
+The commands above use the default branch. To reproduce an installed release, run `npm ls @nestarc/tenancy` in your app, then clone the matching tag (for example, `git clone --branch v0.16.7 https://github.com/nestarc/nestjs-tenancy.git`). The repository enforces its Node.js range through `.npmrc`.
 
 Verify the example and documentation:
 
@@ -135,6 +68,8 @@ npm run test:docs:e2e
 ```
 
 The first command checks documentation links, types, and HTTP contracts; the second verifies tenant isolation against the example's disposable PostgreSQL database. See the [example verification notes](./examples/quickstart/README.md#verification) for the exact checks and prerequisites.
+
+</details>
 
 <a id="installation"></a>
 
@@ -351,6 +286,92 @@ Guides live on the official site. Check each generated API reference's source re
 - **Non-HTTP transports need their own trust boundary.** Kafka, Bull, and gRPC restoration need an explicit validator and producer-to-tenant authorization. WebSocket inbound enforcement is not provided. [RPC guide](https://nestarc.dev/packages/tenancy/microservice#inbound-context-restoration)
 - **Diagnostics and events do not await asynchronous work.** Missing-context hooks and tenancy event listeners must return their asynchronous work's promise for rejection handling. Returned promise rejections and synchronous throws are logged; the missing-context policy still takes effect synchronously. Detached work remains the application's responsibility.
 - **Adapter and pooler support has conditions.** Public structural request types do not prove every adapter hook works; review [HTTP prerequisites](https://nestarc.dev/packages/tenancy/installation#http-adapter-prerequisites). The pinned self-hosted PgBouncer transaction-mode matrix has a [specific contract](https://nestarc.dev/packages/tenancy/installation#pgbouncer-transaction-mode); managed poolers and Data Proxy require separate validation.
+
+<a id="prerequisites"></a>
+<a id="support-and-compatibility"></a>
+
+## Requirements
+
+| Dependency | 0.16.7 requirement |
+| --- | --- |
+| Node.js | `^22.23.4 \|\| ^24.22.1` |
+| NestJS | 10, 11 or `^12.0.1` |
+| Prisma | 6 or 7; the example uses Prisma 7 with `@prisma/adapter-pg` |
+| Database | PostgreSQL with RLS enabled; use a supported, patched release |
+
+[Supported releases and migration steps](https://nestarc.dev/packages/tenancy/migration) are documented separately; the [CI workflow](https://github.com/nestarc/nestjs-tenancy/blob/main/.github/workflows/ci.yml) defines the exact verification lanes. Security fixes cover the latest published minor line; see [SECURITY.md](./SECURITY.md).
+
+The Node.js minimum is a **0.16.2 security change**.
+Published `0.16.1` retains its original engine metadata, but applications using it should also
+upgrade their Node runtime and HTTP parser dependencies. See the
+[runtime and parser security guidance](https://nestarc.dev/packages/tenancy/migration#patch-the-runtime-and-http-parsers).
+
+### NestJS 12 compatibility
+
+Version 0.16.7 adds NestJS `^12.0.1` for both `@nestjs/common` and `@nestjs/core`.
+Version 0.16.6 declares NestJS 10 and 11. For NestJS 12,
+use TypeScript's `NodeNext` module and resolution settings. NestJS 12 ships
+ES modules and the older `Node16` compiler mode rejects the CommonJS consumer's
+type imports. The package keeps its existing CommonJS entry points.
+
+`npm run test:compat` installs the local tarball with strict peer resolution,
+checks declarations with TypeScript 5.9.3 and `skipLibCheck: false`, and exercises
+Nest initialization, tenant context, the CLI and the installed optional integrations.
+
+| NestJS | Prisma client | TypeScript mode | Cache and event packages |
+| --- | --- | --- | --- |
+| 10.4.22 | 6.19.3 | Node16 | Both Nest integrations at 2.0.0, cache-manager 5.0.0 |
+| 10.4.22 | 7.10.1 | Node16 | Omitted |
+| 11.2.1 | 6.19.3 | Node16 | Omitted |
+| 11.2.1 | 7.10.1 | Node16 | @nestjs/cache-manager 3.1.3, @nestjs/event-emitter 3.1.0, cache-manager 7.2.8 |
+| 12.0.1 | 6.19.3 | NodeNext | Omitted |
+| 12.7.2 | 7.10.1 | NodeNext | @nestjs/cache-manager 12.0.5, @nestjs/event-emitter 12.0.3, cache-manager 7.2.8 |
+
+The six lanes use a simulated transaction client. The separate [worker test](#tenant-scoping-a-background-task)
+uses a generated Prisma 7 client and PostgreSQL with the last combination.
+
+<a id="performance"></a>
+
+## Benchmarks
+
+How much latency does the Prisma extension add if your app already uses PostgreSQL RLS? We compared the default 0.16.6 extension with a hand-written Prisma transaction that sets the tenant with `set_config()` and issues the same read. Both paths use the same application role, connection pool, and active tenant context. Timings include the database round trips and the time Prisma takes to return the rows.
+
+| Prisma read | Manual mean | Extension mean | Mean difference | Manual p95 | Extension p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Primary key, 1 row (`findUnique`) | 2.161 ms | 2.183 ms | +0.022 ms (+1.01%) | 3.275 ms | 3.355 ms |
+| Tenant list, 402 rows (`findMany`) | 2.691 ms | 2.840 ms | +0.149 ms (+5.55%) | 4.084 ms | 4.601 ms |
+
+The list took longer with the extension in all four runs, by **0.122–0.208 ms** on average. The primary-key difference ranged from **−0.021 to +0.059 ms** across runs, so its direction varied. For teams moving from application-level tenant filters to database-enforced isolation, a separate reference query returned the same 402 rows in **1.155 ms** on average. That query used an admin role with an explicit tenant filter and bypassed RLS. The 2.840 ms extension timing includes the transaction and tenant binding needed by the application role.
+
+| Measurement environment | Configuration |
+| --- | --- |
+| Source | 2026-12-08, local 0.16.6 release candidate based on `c6283f5`, with uncommitted changes. All four reports have identical source hashes. |
+| Host and database | Apple M1 Pro (10 cores, 16 GiB), macOS 27.2.1 arm64. Node ran on the host and connected over loopback to PostgreSQL 16.15 in Docker. |
+| Client | Node.js 24.22.1, Prisma Client and `@prisma/adapter-pg` 7.10.1 |
+| Data | 1,005 users across 3 tenants. The same tenant's 402 rows and the same primary key were used in every run. |
+| Sampling | 4 fresh Node processes, run sequentially. Each path had 50 warmup calls and 500 timed calls per process. The two paths alternated order, with one query in flight. Mean and nearest-rank p95 use all 2,000 timed calls per path. |
+
+Use these figures to budget for warm, sequential reads. HTTP request handling, writes, and connection-pool contention under concurrent load require separate measurements. The reports include every timed call and the source hashes. [Reproduction steps](./benchmarks/README.md) · [Run 1](./benchmarks/results/0.16.6/run-1.json) · [Run 2](./benchmarks/results/0.16.6/run-2.json) · [Run 3](./benchmarks/results/0.16.6/run-3.json) · [Run 4](./benchmarks/results/0.16.6/run-4.json)
+
+## Changes in 0.16.7
+
+- NestJS 12 applications can use the [public types and optional integrations](#nestjs-12-compatibility) with TypeScript NodeNext. NestJS 10 and 11 remain supported.
+- The [background task example](#tenant-scoping-a-background-task) shows how to check the authorized tenant before binding an existing Prisma transaction.
+
+[0.16.7 changelog](./CHANGELOG.md#0167---2026-12-18)
+
+## Changes in 0.16.6
+
+- **CI upgrade from 0.16.5.** Both `tenancy init` and `tenancy init --dry-run` exit with code 1 when standard input is not a terminal. Generate and review `tenancy-setup.sql` interactively. In CI, run `npx @nestarc/tenancy check` from the project directory to compare that file with the Prisma schema. [Setup and live database checks](#add-to-an-existing-app)
+- **Generated HTTP setup.** Every extractor example checks the authenticated user's membership in the selected tenant. Register authentication before Nest initializes. For the JWT extractor, authenticate the same token the extractor reads. [HTTP configuration](https://nestarc.dev/packages/tenancy/extractors)
+- **Prisma transaction wrappers.** If `tenancyTransactionCallback()` reports `Invalid tenant binding row count`, check that the wrapper returns the numeric result from Prisma's `$executeRaw`. [Binding results and audit transaction example](#tenant-scoping-an-audit-transaction)
+
+<a id="changes-in-0165"></a>
+<a id="changes-in-0164"></a>
+
+[0.16.6 changelog](./CHANGELOG.md#0166---2026-12-08) · [Candidate test results](./CHANGELOG.md#candidate-verification) · [0.16.5 changes](./CHANGELOG.md#0165---2026-11-26) · [0.16.4 changes](./CHANGELOG.md#0164---2026-11-14)
+
+[Official docs](https://nestarc.dev/packages/tenancy/) · [Migration guide](https://nestarc.dev/packages/tenancy/migration) · [AI agent guide](https://nestarc.dev/packages/tenancy/agent-guide) · [Changelog](./CHANGELOG.md)
 
 ## License
 
