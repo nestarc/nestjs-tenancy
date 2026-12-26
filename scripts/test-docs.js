@@ -67,7 +67,11 @@ function verifyHttpSnippets() {
       throw new Error(`Missing strict snippet validation target: ${required}`);
     }
   }
-  const files = new Map(snippets.map((snippet, index) => {
+  const migration = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8')
+    .split('### Migrating transactions to 0.17.0')[1]?.split('\n### ')[0]
+    .match(/```ts\n([\s\S]+?)\n```/)?.[1];
+  if (!migration) throw new Error('Missing the 0.17.0 transaction migration example');
+  const files = new Map([...snippets, migration].map((snippet, index) => {
     const filename = path.join(ROOT, 'examples', 'quickstart', `documentation-snippet-${index}.ts`);
     const needsImport = snippet.includes('TenancyModule.forRoot')
       && !/import\s*\{[^}]*\bTenancyModule\b[^}]*\}/s.test(snippet);
@@ -89,7 +93,7 @@ function verifyHttpSnippets() {
       getNewLine: () => '\n',
     }));
   }
-  console.log(`[docs] strict-compiled ${snippets.length} HTTP/API snippet fixtures`);
+  console.log(`[docs] strict-compiled ${snippets.length} HTTP/API snippets and the 0.17.0 transaction example`);
 }
 
 async function main() {

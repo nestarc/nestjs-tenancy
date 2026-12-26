@@ -356,6 +356,23 @@ describe('createPrismaTenancyExtension', () => {
   });
 
   describe('autoInjectTenantId', () => {
+    it.each([
+      ['createMany', { data: null }, { data: null }],
+      ['upsert', { create: { name: 'A' }, update: null },
+        { create: { name: 'A', tenant_id: 'tenant-id' }, update: null }],
+    ] as const)('preserves invalid %s input for Prisma validation', async (operation, args, expected) => {
+      // A malformed JavaScript payload must not become a valid write after injection.
+      const { mockPrisma, mockTransaction } = buildMockPrisma();
+      const handler = getHandlerWithAutoInject(mockPrisma);
+      const invalid = new Error('Invalid Prisma input');
+      const query = jest.fn(() => { throw invalid; });
+      await expect(context.run('tenant-id', () => handler({
+        model: 'Order', operation, args, query,
+      }))).rejects.toBe(invalid);
+      expect(query).toHaveBeenCalledWith(expected);
+      expect(mockTransaction).not.toHaveBeenCalled();
+    });
+
     it('should inject tenant_id on create', async () => {
       const { mockPrisma, mockTransaction } = buildMockPrisma();
       mockTransaction.mockResolvedValue([1, { id: 1, tenant_id: 'tenant-id' }]);
@@ -744,107 +761,39 @@ describe('createPrismaTenancyExtension', () => {
     });
   });
 
-  describe('interactiveTransactionSupport', () => {
-    function buildMockPrismaWithItx() {
-      const base = buildMockPrisma();
-      const mockItxExecuteRaw = jest.fn().mockResolvedValue(1);
-      (base.mockPrisma as any)._createItxClient = jest.fn().mockReturnValue({
-        $executeRaw: mockItxExecuteRaw,
-      });
-      return { ...base, mockItxExecuteRaw };
-    }
-
-    function getHandlerWithItx(mockPrisma: any) {
-      capturedFactory = null;
-      createPrismaTenancyExtension(service, {
-        interactiveTransactionSupport: true,
-      });
-      const extensionConfig = capturedFactory!(mockPrisma);
-      return extensionConfig.query.$allModels.$allOperations;
-    }
-
-    it('should use itx client when inside interactive transaction', async () => {
-      const { mockPrisma, mockTransaction, mockItxExecuteRaw } = buildMockPrismaWithItx();
-      const handler = getHandlerWithItx(mockPrisma);
-
-      const mockQuery = jest.fn().mockResolvedValue([{ id: 1 }]);
-
-      await context.run('tenant-id', async () => {
-        await handler({
-          model: 'User',
-          operation: 'findMany',
-          args: {},
-          query: mockQuery,
-          __internalParams: {
-            transaction: { kind: 'itx', id: 'tx-123' },
-          },
-        });
-
-        // Should use itx client, NOT batch transaction
-        expect((mockPrisma as any)._createItxClient).toHaveBeenCalled();
-        expect(mockItxExecuteRaw).toHaveBeenCalled();
-        expect(mockTransaction).not.toHaveBeenCalled();
-        expect(mockQuery).toHaveBeenCalled();
-      });
-    });
-
-    it('should fall back to batch transaction when not in itx', async () => {
-      const { mockPrisma, mockTransaction } = buildMockPrismaWithItx();
-      const handler = getHandlerWithItx(mockPrisma);
-
-      mockTransaction.mockResolvedValue([1, [{ id: 1 }]]);
-      const mockQuery = jest.fn().mockReturnValue(Promise.resolve([{ id: 1 }]));
-
-      await context.run('tenant-id', async () => {
-        await handler({
-          model: 'User',
-          operation: 'findMany',
-          args: {},
-          query: mockQuery,
-        });
-
-        expect(mockTransaction).toHaveBeenCalled();
-      });
-    });
-
-    it('should throw at creation time if _createItxClient is not available', () => {
-      const { mockPrisma } = buildMockPrisma();
-      // mockPrisma does NOT have _createItxClient
-
-      capturedFactory = null;
-      createPrismaTenancyExtension(service, {
-        interactiveTransactionSupport: true,
-      });
-
-      expect(() => capturedFactory!(mockPrisma)).toThrow(
-        '_createItxClient',
+  describe('legacy JavaScript options', () => {
+    it('rejects transparent transactions before creating the extension and names both migration paths', () => {
+      const options = { interactiveTransactionSupport: true, autoInjectTenantId: true };
+      expect(() => createPrismaTenancyExtension(service, options)).toThrow(
+        /interactiveTransactionSupport.*removed.*tenancyTransaction\(\).*tenancyTransactionCallback\(\)/,
       );
+      expect(capturedFactory).toBeNull();
     });
 
-    it('should not enable itx support by default', async () => {
-      const { mockPrisma, mockTransaction } = buildMockPrismaWithItx();
-      const handler = getHandler(mockPrisma);
+    it('keeps the batch query path when the removed option is false', async () => {
+      const { mockPrisma, mockExecuteRaw, mockTransaction } = buildMockPrisma();
+      const options = { interactiveTransactionSupport: false, autoInjectTenantId: true };
+      const handler = getHandler(mockPrisma, options);
+      const row = { id: 1, tenant_id: 'tenant-a' };
+      const query = jest.fn().mockResolvedValue(row);
+      mockExecuteRaw.mockResolvedValue(1);
+      mockTransaction.mockImplementation((queries: Promise<unknown>[]) => Promise.all(queries));
 
-      mockTransaction.mockResolvedValue([1, [{ id: 1 }]]);
-      const mockQuery = jest.fn().mockReturnValue(Promise.resolve([{ id: 1 }]));
+      const result = await context.run('tenant-a', () => handler({
+        model: 'Order',
+        operation: 'create',
+        args: { data: { id: 1 } },
+        query,
+      }));
 
-      await context.run('tenant-id', async () => {
-        await handler({
-          model: 'User',
-          operation: 'findMany',
-          args: {},
-          query: mockQuery,
-          __internalParams: {
-            transaction: { kind: 'itx', id: 'tx-123' },
-          },
-        });
-
-        // Without itx flag, should still use batch transaction
-        expect(mockTransaction).toHaveBeenCalled();
-        expect((mockPrisma as any)._createItxClient).not.toHaveBeenCalled();
-      });
+      expect(mockExecuteRaw).toHaveBeenCalledWith(expect.any(Array), 'app.current_tenant', 'tenant-a');
+      expect(query).toHaveBeenCalledWith({ data: row });
+      expect(mockTransaction).toHaveBeenCalledWith([
+        mockExecuteRaw.mock.results[0].value,
+        query.mock.results[0].value,
+      ]);
+      expect(result).toEqual(row);
     });
-
   });
 
   describe('error propagation', () => {

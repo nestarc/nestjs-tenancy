@@ -7,6 +7,7 @@ import {
 } from '../src/prisma/tenancy-transaction';
 import { Test } from '@nestjs/testing';
 import { TenancyModule } from '../src/tenancy.module';
+import { TenantContextMissingError } from '../src/errors/tenant-context-missing.error';
 
 describe('tenancyTransaction', () => {
   let context: TenancyContext;
@@ -52,11 +53,18 @@ describe('tenancyTransaction', () => {
     });
   });
 
-  it('should throw when no tenant context', async () => {
-    const { mockPrisma } = buildMockPrisma();
-    await expect(
-      tenancyTransaction(mockPrisma, service, async () => 'result'),
-    ).rejects.toThrow('No tenant context available');
+  it('rejects absent or bypassed context before opening a transaction', async () => {
+    const { mockPrisma, mockTransaction } = buildMockPrisma();
+    const work = jest.fn(async () => 'unexpected');
+    const run = () => tenancyTransaction(mockPrisma, service, work);
+
+    await expect(run()).rejects.toBeInstanceOf(TenantContextMissingError);
+    await context.run('tenant-a', async () => {
+      await expect(service.withoutTenant(run)).rejects.toBeInstanceOf(TenantContextMissingError);
+      expect(service.getCurrentTenantOrThrow()).toBe('tenant-a');
+    });
+    expect(mockTransaction).not.toHaveBeenCalled();
+    expect(work).not.toHaveBeenCalled();
   });
 
   it('runs work after a structural wrapper completes tenant setup without returning a row count', async () => {

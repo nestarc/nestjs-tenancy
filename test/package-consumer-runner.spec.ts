@@ -8,9 +8,25 @@ const {
   assertStandaloneBuild,
   assertStandaloneDependencies,
   createConsumerManifest,
+  readTarballOption,
 } = require('../scripts/test-package-consumer');
 
 describe('packed package consumer runner', () => {
+  it('accepts one existing candidate without changing lane or PostgreSQL arguments', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tenancy-tarball-'));
+    try {
+      const file = path.join(dir, 'candidate.tgz');
+      fs.writeFileSync(file, '');
+      const args = ['--lane', 'nest12-prisma7', '--postgres'];
+      expect(readTarballOption(args)).toEqual({ args });
+      expect(readTarballOption([...args, '--tarball', file])).toEqual({ args, tarballPath: file });
+      expect(() => readTarballOption(['--tarball'])).toThrow(/tarball/);
+      expect(() => readTarballOption(['--tarball', file, '--tarball', file])).toThrow(/tarball/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('uses strict installation without peer-dependency bypass flags', () => {
     expect(INSTALL_ARGS).toEqual([
       'install',
@@ -104,6 +120,14 @@ describe('packed package consumer runner', () => {
       write('index.d.ts', 'export {};');
       write('index.js', 'const value = require("@nestarc/other");');
       expect(() => assertStandaloneBuild(dir)).toThrow('@nestarc/other');
+      for (const name of ['_createItxClient', '__internalParams']) {
+        write('index.js', `client.${name};`);
+        expect(() => assertStandaloneBuild(dir)).toThrow(/private Prisma API/);
+      }
+      write('index.js', 'if (options.interactiveTransactionSupport) throw new Error("Removed");');
+      expect(() => assertStandaloneBuild(dir)).not.toThrow();
+      write('index.d.ts', 'interface Options { interactiveTransactionSupport?: boolean }');
+      expect(() => assertStandaloneBuild(dir)).toThrow(/Removed transaction option/);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

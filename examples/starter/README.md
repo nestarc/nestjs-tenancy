@@ -53,6 +53,12 @@ npm test
 
 The tests use a free HTTP port. They check simultaneous reads, reject an invalid token and a cross-tenant write, and confirm that a client-supplied tenant ID cannot change the owner of a new project. A separate SQL check verifies row visibility and write restrictions with the application role. The test exits after cleanup.
 
+The `verifyTransactions()` example in `verify.ts` also runs both explicit
+transaction helpers concurrently, rolls back a write and checks the result
+through the other helper. The same code works before and after the 0.17.0
+migration. Keep the unextended Prisma client private and use the supplied
+`tx` for all work inside a transaction.
+
 ## Adapt it
 
 - Replace the public demo credentials in `auth.ts` with your authentication provider and trusted membership lookup. A tenant header only selects a tenant. The app verifies membership before querying.

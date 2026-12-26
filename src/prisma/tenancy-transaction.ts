@@ -39,8 +39,8 @@ export interface TenancyTransactionOptions {
 }
 
 /**
- * Wrap the callback of an existing interactive transaction (for example,
- * audit-log's withAuditTransaction). Pass it directly to the transaction owner.
+ * Wrap the callback of an existing interactive transaction. Pass it directly
+ * to the transaction owner, such as the raw Prisma client's `$transaction`.
  * Each invocation binds the current tenant before running work on that same tx.
  * A different tenant already bound to the configured setting is rejected.
  * If the owner wraps the transaction client, forward the row count returned by
@@ -91,7 +91,11 @@ export function tenancyTransactionCallback<TTx extends PrismaTransactionContext,
  * transaction, ensuring the PostgreSQL session variable is set on the
  * same connection that executes the callback queries.
  *
- * @param prisma - Raw root Prisma client
+ * A missing tenant rejects before opening the transaction. Use only the
+ * supplied `tx` for the work, including raw SQL. The per-query extension
+ * does not inject tenant fields on this path. Supply them explicitly.
+ *
+ * @param prisma - Raw root Prisma client without the tenancy extension
  * @param tenancyService - TenancyService to read current tenant
  * @param callback - Function receiving the transaction client
  * @param options - Transaction wait/timeout, isolation level, and DB setting key

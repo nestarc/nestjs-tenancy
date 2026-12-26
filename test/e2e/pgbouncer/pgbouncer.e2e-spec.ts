@@ -4,7 +4,10 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Client } from 'pg';
 import { createPrismaTenancyExtension } from '../../../src/prisma/prisma-tenancy.extension';
-import { tenancyTransaction } from '../../../src/prisma/tenancy-transaction';
+import {
+  tenancyTransaction,
+  tenancyTransactionCallback,
+} from '../../../src/prisma/tenancy-transaction';
 import { TenancyContext } from '../../../src/services/tenancy-context';
 import { TenancyService } from '../../../src/services/tenancy.service';
 import { TenancyModule } from '../../../src/tenancy.module';
@@ -52,9 +55,6 @@ const GENERATED_V6_NATIVE_CLIENT = path.join(
 
 const PRISMA_VERSION = String(require('@prisma/client/package.json').version);
 const PRISMA_MAJOR = Number.parseInt(PRISMA_VERSION.split('.')[0], 10);
-const describePrisma6Native = PRISMA_MAJOR === 6 ? describe : describe.skip;
-const itPrisma7Adapter = PRISMA_MAJOR >= 7 ? it : it.skip;
-const itPrisma6Adapter = PRISMA_MAJOR === 6 ? it : it.skip;
 
 const PROBE_SQL = `
   SELECT pg_backend_pid()::int AS backend_pid,
@@ -105,6 +105,37 @@ function createAdapterClient(
   return new PrismaClient({ adapter });
 }
 
+function createNativeClient(connectionString: string, maxConnections = 16): any {
+  const NativePrismaClient = require(GENERATED_V6_NATIVE_CLIENT)
+    .PrismaClient as PrismaConstructor;
+  const url = new URL(connectionString);
+  url.searchParams.set('connection_limit', String(maxConnections));
+  return new NativePrismaClient({ datasourceUrl: url.toString() });
+}
+
+// Exercise the same work on an unextended client regardless of who opens the
+// transaction. For a host-owned transaction, Prisma receives all timing options.
+const transactionHelpers: Array<{ helper: string; run: typeof tenancyTransaction }> = [
+  { helper: 'tenancyTransaction()', run: tenancyTransaction },
+  {
+    helper: 'tenancyTransactionCallback()',
+    run(prisma, service, work, { dbSettingKey, ...options } = {}) {
+      return prisma.$transaction(
+        tenancyTransactionCallback(service, work, { dbSettingKey }),
+        options,
+      );
+    },
+  },
+];
+
+const runtimes = [{ engine: 'PrismaPg', createClient: createAdapterClient }];
+if (PRISMA_MAJOR === 6) {
+  runtimes.push({ engine: 'native', createClient: createNativeClient });
+}
+const transactionCases = runtimes.flatMap((runtime) =>
+  transactionHelpers.map((helper) => ({ ...runtime, ...helper })),
+);
+
 async function queryProbe(queryable: any): Promise<Probe> {
   const rows = (await queryable.$queryRawUnsafe(PROBE_SQL)) as Probe[];
   expect(rows).toHaveLength(1);
@@ -118,6 +149,7 @@ async function querySlowProbe(queryable: any): Promise<Probe> {
 }
 
 async function runTenantProbe(
+  run: typeof tenancyTransaction,
   prisma: any,
   context: TenancyContext,
   service: TenancyService,
@@ -125,7 +157,7 @@ async function runTenantProbe(
   holdSeconds = 0,
 ): Promise<TenantResult> {
   return context.run(tenantId, () =>
-    tenancyTransaction(prisma, service, async (tx: any) => {
+    run(prisma, service, async (tx: any) => {
       if (holdSeconds > 0) {
         await tx.$queryRawUnsafe(
           `SELECT 1::int AS slept FROM pg_sleep(${holdSeconds.toFixed(3)})`,
@@ -186,6 +218,7 @@ function databaseNameFromUrl(connectionString: string): string {
 }
 
 async function expectMaxWaitStartFailure(
+  run: typeof tenancyTransaction,
   prisma: any,
   context: TenancyContext,
   service: TenancyService,
@@ -203,7 +236,7 @@ async function expectMaxWaitStartFailure(
   await prisma.$connect();
   try {
     const holder = context.run(TENANT_A, () =>
-      tenancyTransaction(prisma, service, async (tx: any) => {
+      run(prisma, service, async (tx: any) => {
         await queryProbe(tx);
         markHolderStarted();
         await holderRelease;
@@ -215,7 +248,7 @@ async function expectMaxWaitStartFailure(
     try {
       await expect(
         context.run(TENANT_B, () =>
-          tenancyTransaction(prisma, service, callback, { maxWait: 50 }),
+          run(prisma, service, callback, { maxWait: 50 }),
         ),
       ).rejects.toThrow(/P2028|start.*transaction|transaction.*start|timeout/i);
       expect(callback).not.toHaveBeenCalled();
@@ -278,7 +311,7 @@ describe('PgBouncer configuration contract', () => {
   });
 });
 
-describe(`tenancyTransaction() through PrismaPg ${PRISMA_VERSION}`, () => {
+describe.each(transactionCases)(`$helper through $engine ${PRISMA_VERSION}`, ({ run, createClient, engine }) => {
   let context: TenancyContext;
   let service: TenancyService;
   let prisma: any;
@@ -286,7 +319,7 @@ describe(`tenancyTransaction() through PrismaPg ${PRISMA_VERSION}`, () => {
   beforeAll(async () => {
     context = new TenancyContext();
     service = new TenancyService(context);
-    prisma = createAdapterClient(APP_DATABASE_URL, 24);
+    prisma = createClient(APP_DATABASE_URL, 24);
     await prisma.$connect();
   });
 
@@ -295,18 +328,8 @@ describe(`tenancyTransaction() through PrismaPg ${PRISMA_VERSION}`, () => {
   });
 
   it('reuses one physical backend for tenant A, tenant B, then no context', async () => {
-    const tenantA = await runTenantProbe(
-      prisma,
-      context,
-      service,
-      TENANT_A,
-    );
-    const tenantB = await runTenantProbe(
-      prisma,
-      context,
-      service,
-      TENANT_B,
-    );
+    const tenantA = await runTenantProbe(run, prisma, context, service, TENANT_A);
+    const tenantB = await runTenantProbe(run, prisma, context, service, TENANT_B);
     const noContext = await queryProbe(prisma);
 
     expectTenantResult(tenantA, TENANT_A);
@@ -315,13 +338,32 @@ describe(`tenancyTransaction() through PrismaPg ${PRISMA_VERSION}`, () => {
     expectOneBackend([tenantA.probe, tenantB.probe, noContext]);
   });
 
+  it('rejects a conflicting callback without changing the owner’s binding', async () => {
+    const work = jest.fn(async () => 'unexpected');
+    const bound = await context.run(TENANT_A, () =>
+      run(prisma, service, async (tx: any) => {
+        const original = await queryProbe(tx);
+        expect(original).toMatchObject({ tenant_setting: TENANT_A, visible_count: 2 });
+        await expect(
+          context.run(TENANT_B, () => tenancyTransactionCallback(service, work)(tx)),
+        ).rejects.toThrow(/already bound to another tenant/i);
+        expect(await queryProbe(tx)).toEqual(original);
+        return original;
+      }),
+    );
+    expect(work).not.toHaveBeenCalled();
+    const noContext = await queryProbe(prisma);
+    expectNoContext(noContext);
+    expectOneBackend([bound, noContext]);
+  });
+
   it('cleans transaction-local state after commit', async () => {
     const email = 'pgbouncer-commit@test.invalid';
     let transactionProbe: Probe | undefined;
 
     try {
       await context.run(TENANT_A, () =>
-        tenancyTransaction(prisma, service, async (tx: any) => {
+        run(prisma, service, async (tx: any) => {
           await tx.user.create({
             data: {
               tenant_id: TENANT_A,
@@ -355,7 +397,7 @@ describe(`tenancyTransaction() through PrismaPg ${PRISMA_VERSION}`, () => {
 
     await expect(
       context.run(TENANT_A, () =>
-        tenancyTransaction(prisma, service, async (tx: any) => {
+        run(prisma, service, async (tx: any) => {
           await tx.user.create({
             data: {
               tenant_id: TENANT_A,
@@ -387,7 +429,7 @@ describe(`tenancyTransaction() through PrismaPg ${PRISMA_VERSION}`, () => {
 
     await expect(
       context.run(TENANT_B, () =>
-        tenancyTransaction(prisma, service, async (tx: any) => {
+        run(prisma, service, async (tx: any) => {
           await tx.user.create({
             data: {
               tenant_id: TENANT_B,
@@ -419,7 +461,7 @@ describe(`tenancyTransaction() through PrismaPg ${PRISMA_VERSION}`, () => {
 
     await expect(
       context.run(TENANT_A, () =>
-        tenancyTransaction(
+        run(
           prisma,
           service,
           async (tx: any) => {
@@ -432,10 +474,10 @@ describe(`tenancyTransaction() through PrismaPg ${PRISMA_VERSION}`, () => {
             });
             transactionProbe = await queryProbe(tx);
             await tx.$queryRawUnsafe(
-              'SELECT 1::int AS slept FROM pg_sleep(0.25)',
+              'SELECT 1::int AS slept FROM pg_sleep(0.5)',
             );
           },
-          { timeout: 75 },
+          { timeout: 200 },
         ),
       ),
     ).rejects.toThrow(/P2028|transaction.*(closed|expired)|timeout/i);
@@ -449,11 +491,16 @@ describe(`tenancyTransaction() through PrismaPg ${PRISMA_VERSION}`, () => {
     expect(rolledBack.rows[0].count).toBe(0);
     expect(transactionProbe).toBeDefined();
     expectNoContext(noContext);
+    const next = await runTenantProbe(run, prisma, context, service, TENANT_B);
+    const reused = await queryProbe(prisma);
+    expectTenantResult(next, TENANT_B);
+    expectNoContext(reused);
+    expectOneBackend([noContext, next.probe, reused]);
   });
 
   it('runs with the requested PostgreSQL isolation level', async () => {
     const isolationLevel = await context.run(TENANT_B, () =>
-      tenancyTransaction(
+      run(
         prisma,
         service,
         async (tx: any) => {
@@ -475,7 +522,7 @@ describe(`tenancyTransaction() through PrismaPg ${PRISMA_VERSION}`, () => {
 
     await expect(
       context.run(TENANT_A, () =>
-        tenancyTransaction(prisma, service, callback, {
+        run(prisma, service, callback, {
           dbSettingKey: 'server_version',
         }),
       ),
@@ -485,64 +532,66 @@ describe(`tenancyTransaction() through PrismaPg ${PRISMA_VERSION}`, () => {
     expectNoContext(await queryProbe(prisma));
   });
 
-  itPrisma7Adapter('honors maxWait when transaction start is blocked', async () => {
-    const contendedPrisma = createAdapterClient(APP_DATABASE_URL, 1);
-    await expectMaxWaitStartFailure(contendedPrisma, context, service);
-  });
+  if (engine === 'PrismaPg' && PRISMA_MAJOR === 6) {
+    it('documents that Prisma 6 PrismaPg does not enforce maxWait', async () => {
+      const contendedPrisma = createAdapterClient(APP_DATABASE_URL, 1);
+      const callback = jest.fn(async () => 'continued-after-wait');
+      let releaseHolder!: () => void;
+      let markHolderStarted!: () => void;
+      const holderStarted = new Promise<void>((resolve) => {
+        markHolderStarted = resolve;
+      });
+      const holderRelease = new Promise<void>((resolve) => {
+        releaseHolder = resolve;
+      });
 
-  itPrisma6Adapter('documents that Prisma 6 PrismaPg does not enforce maxWait', async () => {
-    const contendedPrisma = createAdapterClient(APP_DATABASE_URL, 1);
-    const callback = jest.fn(async () => 'continued-after-wait');
-    let releaseHolder!: () => void;
-    let markHolderStarted!: () => void;
-    const holderStarted = new Promise<void>((resolve) => {
-      markHolderStarted = resolve;
-    });
-    const holderRelease = new Promise<void>((resolve) => {
-      releaseHolder = resolve;
-    });
-
-    await contendedPrisma.$connect();
-    try {
-      const holder = context.run(TENANT_A, () =>
-        tenancyTransaction(contendedPrisma, service, async (tx: any) => {
-          await queryProbe(tx);
-          markHolderStarted();
-          await holderRelease;
-        }),
-      );
-      await holderStarted;
-
-      const startedAt = Date.now();
-      const releaseTimer = setTimeout(releaseHolder, 150);
-      let result: string;
+      await contendedPrisma.$connect();
       try {
-        result = await context.run(TENANT_B, () =>
-          tenancyTransaction(contendedPrisma, service, callback, {
-            maxWait: 50,
+        const holder = context.run(TENANT_A, () =>
+          run(contendedPrisma, service, async (tx: any) => {
+            await queryProbe(tx);
+            markHolderStarted();
+            await holderRelease;
           }),
         );
-      } finally {
-        clearTimeout(releaseTimer);
-        releaseHolder();
-        await holder;
-      }
+        await holderStarted;
 
-      expect(result).toBe('continued-after-wait');
-      expect(Date.now() - startedAt).toBeGreaterThanOrEqual(100);
-      expect(callback).toHaveBeenCalledTimes(1);
-      expectNoContext(await queryProbe(contendedPrisma));
-    } finally {
-      releaseHolder();
-      await contendedPrisma.$disconnect();
-    }
-  });
+        const startedAt = Date.now();
+        const releaseTimer = setTimeout(releaseHolder, 150);
+        let result: string;
+        try {
+          result = await context.run(TENANT_B, () =>
+            run(contendedPrisma, service, callback, {
+              maxWait: 50,
+            }),
+          );
+        } finally {
+          clearTimeout(releaseTimer);
+          releaseHolder();
+          await holder;
+        }
+
+        expect(result).toBe('continued-after-wait');
+        expect(Date.now() - startedAt).toBeGreaterThanOrEqual(100);
+        expect(callback).toHaveBeenCalledTimes(1);
+        expectNoContext(await queryProbe(contendedPrisma));
+      } finally {
+        releaseHolder();
+        await contendedPrisma.$disconnect();
+      }
+    });
+  } else {
+    it('honors maxWait when transaction start is blocked', async () => {
+      const contendedPrisma = createClient(APP_DATABASE_URL, 1);
+      await expectMaxWaitStartFailure(run, contendedPrisma, context, service);
+    });
+  }
 
   it('isolates high client concurrency while pool size one queues work', async () => {
     const results = await Promise.all(
       Array.from({ length: 24 }, (_, index) => {
         const tenantId = index % 2 === 0 ? TENANT_A : TENANT_B;
-        return runTenantProbe(prisma, context, service, tenantId, 0.015).then(
+        return runTenantProbe(run, prisma, context, service, tenantId, 0.015).then(
           (result) => ({ tenantId, result }),
         );
       }),
@@ -551,7 +600,9 @@ describe(`tenancyTransaction() through PrismaPg ${PRISMA_VERSION}`, () => {
     for (const { tenantId, result } of results) {
       expectTenantResult(result, tenantId);
     }
-    expectOneBackend(results.map(({ result }) => result.probe));
+    const noContext = await queryProbe(prisma);
+    expectNoContext(noContext);
+    expectOneBackend([...results.map(({ result }) => result.probe), noContext]);
   });
 });
 
@@ -580,12 +631,12 @@ describe(`canonical custom dbSettingKey through PrismaPg ${PRISMA_VERSION}`, () 
     return rows[0];
   }
 
-  async function runHelperProbe(tenantId: string): Promise<{
+  async function runHelperProbe(run: typeof tenancyTransaction, tenantId: string): Promise<{
     rows: Array<{ tenant_id: string; name: string }>;
     probe: CustomSettingProbe;
   }> {
     return context.run(tenantId, () =>
-      tenancyTransaction(basePrisma, service, async (tx: any) => ({
+      run(basePrisma, service, async (tx: any) => ({
         rows: await tx.user.findMany({
           orderBy: { name: 'asc' },
           select: { tenant_id: true, name: true },
@@ -686,9 +737,9 @@ describe(`canonical custom dbSettingKey through PrismaPg ${PRISMA_VERSION}`, () 
     });
   });
 
-  it('uses the module key for helper tenant A/B and cleans no-context state', async () => {
-    const tenantA = await runHelperProbe(TENANT_A);
-    const tenantB = await runHelperProbe(TENANT_B);
+  it.each(transactionHelpers)('uses the module key for $helper and cleans no-context state', async ({ run }) => {
+    const tenantA = await runHelperProbe(run, TENANT_A);
+    const tenantB = await runHelperProbe(run, TENANT_B);
     const callback = jest.fn(async () => 'unexpected');
 
     for (const [result, tenantId] of [
@@ -705,7 +756,7 @@ describe(`canonical custom dbSettingKey through PrismaPg ${PRISMA_VERSION}`, () 
     }
 
     await expect(
-      tenancyTransaction(basePrisma, service, callback),
+      run(basePrisma, service, callback),
     ).rejects.toThrow(/tenant context/i);
     expect(callback).not.toHaveBeenCalled();
     expect(await queryCustomSettingProbe(basePrisma)).toEqual({
@@ -752,52 +803,6 @@ describe('default batch Prisma tenancy extension through PgBouncer', () => {
     expect(tenantB.every((row: any) => row.tenant_id === TENANT_B)).toBe(true);
     expect(noContextRows).toHaveLength(0);
     expectNoContext(noContextProbe);
-  });
-});
-
-describe('transparent interactiveTransactionSupport through PgBouncer', () => {
-  let context: TenancyContext;
-  let service: TenancyService;
-  let basePrisma: any;
-  let prisma: any;
-
-  beforeAll(async () => {
-    context = new TenancyContext();
-    service = new TenancyService(context);
-    basePrisma = createAdapterClient(APP_DATABASE_URL);
-    prisma = basePrisma.$extends(
-      createPrismaTenancyExtension(service, {
-        interactiveTransactionSupport: true,
-      }),
-    );
-    await prisma.$connect();
-  });
-
-  afterAll(async () => {
-    await prisma.$disconnect();
-  });
-
-  async function transparentProbe(tenantId: string): Promise<TenantResult> {
-    return context.run(tenantId, () =>
-      prisma.$transaction(async (tx: any) => {
-        const rows = (await tx.user.findMany({
-          orderBy: { name: 'asc' },
-          select: { tenant_id: true, name: true },
-        })) as TenantResult['rows'];
-        return { rows, probe: await queryProbe(tx) };
-      }),
-    );
-  }
-
-  it('keeps its transparent interactive transaction on the tenant backend', async () => {
-    const tenantA = await transparentProbe(TENANT_A);
-    const tenantB = await transparentProbe(TENANT_B);
-    const noContext = await queryProbe(basePrisma);
-
-    expectTenantResult(tenantA, TENANT_A);
-    expectTenantResult(tenantB, TENANT_B);
-    expectNoContext(noContext);
-    expectOneBackend([tenantA.probe, tenantB.probe, noContext]);
   });
 });
 
@@ -864,7 +869,7 @@ describe('PrismaPg named prepared statements through PgBouncer', () => {
   });
 });
 
-describe('parallel transaction-mode pool', () => {
+describe.each(transactionCases)('parallel transaction-mode pool via $helper and $engine', ({ run, createClient }) => {
   let context: TenancyContext;
   let service: TenancyService;
   let prisma: any;
@@ -872,7 +877,7 @@ describe('parallel transaction-mode pool', () => {
   beforeAll(async () => {
     context = new TenancyContext();
     service = new TenancyService(context);
-    prisma = createAdapterClient(PARALLEL_APP_DATABASE_URL, 24);
+    prisma = createClient(PARALLEL_APP_DATABASE_URL, 24);
     await prisma.$connect();
   });
 
@@ -884,7 +889,7 @@ describe('parallel transaction-mode pool', () => {
     const results = await Promise.all(
       Array.from({ length: 24 }, (_, index) => {
         const tenantId = index % 2 === 0 ? TENANT_A : TENANT_B;
-        return runTenantProbe(prisma, context, service, tenantId, 0.040).then(
+        return runTenantProbe(run, prisma, context, service, tenantId, 0.040).then(
           (result) => ({ tenantId, result }),
         );
       }),
@@ -942,7 +947,7 @@ describe('parallel transaction-mode pool', () => {
       expect(oldPids.has(pid)).toBe(false);
     }
 
-    const tenantA = await runTenantProbe(prisma, context, service, TENANT_A);
+    const tenantA = await runTenantProbe(run, prisma, context, service, TENANT_A);
     const noContext = await queryProbe(prisma);
 
     expectTenantResult(tenantA, TENANT_A);
@@ -1019,117 +1024,5 @@ describe('session-mode negative contract', () => {
       await second.end();
       await admin.end();
     }
-  });
-});
-
-describePrisma6Native('Prisma 6 native-engine PgBouncer lane', () => {
-  let NativePrismaClient: PrismaConstructor;
-  let context: TenancyContext;
-  let service: TenancyService;
-  let prisma: any;
-
-  beforeAll(async () => {
-    NativePrismaClient = require(GENERATED_V6_NATIVE_CLIENT)
-      .PrismaClient as PrismaConstructor;
-    context = new TenancyContext();
-    service = new TenancyService(context);
-    prisma = new NativePrismaClient({ datasourceUrl: APP_DATABASE_URL });
-    await prisma.$connect();
-  });
-
-  afterAll(async () => {
-    await prisma.$disconnect();
-  });
-
-  it('runs helper tenant A, tenant B, and no-context on one backend', async () => {
-    const tenantA = await runTenantProbe(
-      prisma,
-      context,
-      service,
-      TENANT_A,
-    );
-    const tenantB = await runTenantProbe(
-      prisma,
-      context,
-      service,
-      TENANT_B,
-    );
-    const noContext = await queryProbe(prisma);
-
-    expectTenantResult(tenantA, TENANT_A);
-    expectTenantResult(tenantB, TENANT_B);
-    expectNoContext(noContext);
-    expectOneBackend([tenantA.probe, tenantB.probe, noContext]);
-  });
-
-  it('rolls back callback failures and returns a clean backend', async () => {
-    const email = 'pgbouncer-v6-native-rollback@test.invalid';
-    const callbackError = new Error('intentional v6 native callback failure');
-    let transactionProbe: Probe | undefined;
-
-    await expect(
-      context.run(TENANT_A, () =>
-        tenancyTransaction(prisma, service, async (tx: any) => {
-          await tx.user.create({
-            data: {
-              tenant_id: TENANT_A,
-              name: 'PgBouncerV6NativeRollback',
-              email,
-            },
-          });
-          transactionProbe = await queryProbe(tx);
-          throw callbackError;
-        }),
-      ),
-    ).rejects.toBe(callbackError);
-
-    const rolledBack = await directAdmin.query<{ count: number }>(
-      'SELECT count(*)::int AS count FROM users WHERE email = $1',
-      [email],
-    );
-    const noContext = await queryProbe(prisma);
-
-    expect(rolledBack.rows[0].count).toBe(0);
-    expect(transactionProbe).toBeDefined();
-    expectNoContext(noContext);
-    expect(noContext.backend_pid).toBe(transactionProbe?.backend_pid);
-  });
-
-  it('honors maxWait when the native connection pool is exhausted', async () => {
-    const contendedUrl = new URL(APP_DATABASE_URL);
-    contendedUrl.searchParams.set('connection_limit', '1');
-    const contendedPrisma = new NativePrismaClient({
-      datasourceUrl: contendedUrl.toString(),
-    });
-
-    await expectMaxWaitStartFailure(contendedPrisma, context, service);
-  });
-
-  it('keeps transparent interactive transactions isolated', async () => {
-    const extended = prisma.$extends(
-      createPrismaTenancyExtension(service, {
-        interactiveTransactionSupport: true,
-      }),
-    );
-
-    const runTransparent = (tenantId: string): Promise<TenantResult> =>
-      context.run(tenantId, () =>
-        extended.$transaction(async (tx: any) => {
-          const rows = (await tx.user.findMany({
-            orderBy: { name: 'asc' },
-            select: { tenant_id: true, name: true },
-          })) as TenantResult['rows'];
-          return { rows, probe: await queryProbe(tx) };
-        }),
-      );
-
-    const tenantA = await runTransparent(TENANT_A);
-    const tenantB = await runTransparent(TENANT_B);
-    const noContext = await queryProbe(prisma);
-
-    expectTenantResult(tenantA, TENANT_A);
-    expectTenantResult(tenantB, TENANT_B);
-    expectNoContext(noContext);
-    expectOneBackend([tenantA.probe, tenantB.probe, noContext]);
   });
 });

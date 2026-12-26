@@ -1,7 +1,47 @@
 import assert from 'node:assert/strict';
+import {
+  TenancyContext, TenancyService, tenancyTransaction, tenancyTransactionCallback,
+} from '@nestarc/tenancy';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { PrismaClient, type Prisma } from './generated/client';
 import { Client } from 'pg';
 import { TENANT_A, TENANT_B } from './auth';
 import { APP_DATABASE_URL } from './database';
+
+// The test owns these two identities. In an application the host authorizes
+// the tenant before establishing the context, as the HTTP example does.
+async function verifyTransactions() {
+  const base = new PrismaClient({ adapter: new PrismaPg({ connectionString: APP_DATABASE_URL }) });
+  const context = new TenancyContext();
+  const service = new TenancyService(context);
+  const names = (tx: Prisma.TransactionClient) =>
+    tx.project.findMany({ select: { name: true }, orderBy: { name: 'asc' } });
+  try {
+    const [alice, bob] = await Promise.all([
+      context.run(TENANT_A, () => tenancyTransaction(base, service, names)),
+      context.run(TENANT_B, () => base.$transaction(tenancyTransactionCallback(service, names))),
+    ]);
+    assert.deepEqual(alice, [{ name: 'Alice project' }, { name: 'New project' }]);
+    assert.deepEqual(bob, [{ name: 'Bob project' }]);
+    const rollback = new Error('Rollback requested');
+    await assert.rejects(context.run(TENANT_A, () =>
+      tenancyTransaction(base, service, async (tx: Prisma.TransactionClient) => {
+        await tx.project.create({
+          data: { tenant_id: service.getCurrentTenantOrThrow(), name: 'Discarded' },
+        });
+        throw rollback;
+      }),
+    ), (error) => error === rollback);
+    const after = await context.run(TENANT_A, () =>
+      base.$transaction(tenancyTransactionCallback(service, names)),
+    );
+    assert.deepEqual(after, alice);
+    assert.equal(await base.project.count(), 0);
+    console.log('Verified both explicit transaction helpers and rollback.');
+  } finally {
+    await base.$disconnect();
+  }
+}
 
 export async function verify(url: string, testWrites: boolean) {
   async function request(user: string, tenant: string, data?: object) {
@@ -36,6 +76,7 @@ export async function verify(url: string, testWrites: boolean) {
   assert.equal(created.body.tenant_id, TENANT_A);
   assert.deepEqual((await request('bob', TENANT_B)).body, bob.body);
   assert.deepEqual((await request('alice', TENANT_A)).body, [...alice.body, created.body]);
+  await verifyTransactions();
 
   // Exercise the database policy independently of the HTTP membership check.
   const client = new Client({ connectionString: APP_DATABASE_URL });

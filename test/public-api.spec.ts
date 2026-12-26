@@ -23,6 +23,7 @@ import {
   TenancyModule,
   TenancyTelemetryService,
   tenancyTransaction,
+  tenancyTransactionCallback,
   TenantContextInterceptor,
   TenantContextDiagnostics,
   TenantContextMissingError,
@@ -109,6 +110,7 @@ describe('public API barrels', () => {
       CompositeTenantExtractor,
       createPrismaTenancyExtension,
       tenancyTransaction,
+      tenancyTransactionCallback,
       TenantContextMissingError,
       TenancyContextRequiredError,
       HttpTenantPropagator,
@@ -140,6 +142,7 @@ describe('public API barrels', () => {
         CompositeTenantExtractor: expect.any(Function),
         createPrismaTenancyExtension: expect.any(Function),
         tenancyTransaction: expect.any(Function),
+        tenancyTransactionCallback: expect.any(Function),
         TenantContextMissingError: expect.any(Function),
         TenancyContextRequiredError: expect.any(Function),
         HttpTenantPropagator: expect.any(Function),
@@ -277,7 +280,6 @@ describe('public API barrels', () => {
       tenantIdField: 'tenant_id',
       sharedModels: ['FeatureFlag'],
       failClosed: true,
-      interactiveTransactionSupport: false,
     };
     const transactionOptions: TenancyTransactionOptions = {
       timeout: 5_000,

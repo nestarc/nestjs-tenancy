@@ -12,6 +12,11 @@ supported line.
 | 0.16.x                | ✅                 |
 | 0.15.x and earlier    | ❌ Upgrade to 0.16.x |
 
+The 0.17.0 candidate retains the same runtime requirements as 0.16.7.
+When 0.17.0 is published, the supported minor line moves to 0.17.x under
+the policy above. [Migrate transactions](./README.md#migrating-transactions-to-0170)
+on 0.16.7 before upgrading.
+
 Package security support and upstream runtime maintenance are separate.
 Versions `0.16.2` and later in `0.16.x` require `^22.23.4 || ^24.22.1`. CI and release source gates
 target exact Node.js 22.23.4, the current

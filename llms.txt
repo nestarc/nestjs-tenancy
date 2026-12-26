@@ -2,7 +2,7 @@
 
 > Multi-tenancy for NestJS apps that share PostgreSQL tables and use Prisma. The module carries the authorized tenant ID to Prisma queries so PostgreSQL Row Level Security (RLS) can enforce tenant isolation.
 
-Version 0.16.7 supports NestJS 10 and 11 and adds [NestJS 12 compatibility](./README.md#nestjs-12-compatibility) with TypeScript NodeNext. Check the installed version with `npm ls @nestarc/tenancy` in the consuming app. Use that release's declarations and [changelog](./CHANGELOG.md) when reading examples.
+The 0.17.0 candidate supports NestJS 10, 11 and [NestJS 12](./README.md#nestjs-12-compatibility) with TypeScript NodeNext for NestJS 12. Check the installed version with `npm ls @nestarc/tenancy` in the consuming app. Use that release's declarations and [changelog](./CHANGELOG.md) when reading examples.
 
 ## Start here
 
@@ -21,7 +21,7 @@ Version 0.16.7 supports NestJS 10 and 11 and adds [NestJS 12 compatibility](./RE
 - For [background tasks](./README.md#tenant-scoping-a-background-task), have the host authorize the tenant on each attempt. Reject missing, mismatched or bypassed context before tenant-scoped work. Keep the same transaction throughout the task.
 - Run `init` in an interactive terminal and review both `tenancy-setup.sql` and `tenancy.module-setup.ts`. In CI, run `check` against the reviewed SQL and Prisma schema. After applying the SQL, use the runtime role and two seeded tenant IDs with `doctor --active` to verify live row visibility. [Setup and command example](./README.md#add-to-an-existing-app)
 - Shared models and explicit no-context helpers skip client behavior, not database RLS.
-- Use `tenancyTransaction()` to open a transaction on the raw root Prisma client. When another component opens it, pass `tenancyTransactionCallback()` to the owner. Wrappers must forward the numeric `$executeRaw` row count. Only `1` runs the business callback. Other Nestarc packages are optional. [Audit transaction example](./README.md#tenant-scoping-an-audit-transaction)
+- [Migrate on 0.16.7](./README.md#migrating-transactions-to-0170) before upgrading. Remove `interactiveTransactionSupport` in 0.17.0. Use `tenancyTransaction()` on the raw root Prisma client or pass `tenancyTransactionCallback()` to the existing owner. Use the supplied `tx` and set tenant fields explicitly. Callback wrappers must forward the numeric `$executeRaw` row count. Only `1` runs the business callback. Other Nestarc packages are optional.
 - For rolling deployments with incompatible response schemas, configure both `tenantPrefix` and `sharedPrefix` per schema on the cache interceptor. Skip personalized responses or scope the base key to the verified user and relevant permissions. [Rolling deployment example](./README.md#separating-response-caches-during-a-rolling-deployment)
 - RPC validators are explicit during 0.x; caches and messages require their own tenant scope.
 - Diagnostic hooks and event listeners must return asynchronous work's promise for rejection handling; reporting and missing-context policy enforcement do not await it.

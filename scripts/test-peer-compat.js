@@ -11,6 +11,8 @@ const {
   assertOptionalPeersAbsent,
   assertInstalledPackageShape,
   assertPackagedBin,
+  packPackage,
+  readTarballOption,
 } = require('./test-package-consumer');
 
 const FIXTURE_DIRECTORY = path.join('test', 'compat', 'fixture');
@@ -123,33 +125,6 @@ function run(command, args, options = {}) {
     stdio: 'inherit',
     ...options,
   });
-}
-
-function packPackage(workspaceDirectory, destinationDirectory) {
-  const output = execFileSync(
-    'npm',
-    [
-      'pack',
-      '--ignore-scripts',
-      '--json',
-      '--pack-destination',
-      destinationDirectory,
-    ],
-    {
-      cwd: workspaceDirectory,
-      encoding: 'utf8',
-      env: {
-        ...process.env,
-        npm_config_cache: path.join(destinationDirectory, 'npm-cache'),
-      },
-    },
-  );
-  const result = JSON.parse(output);
-  const filename = result[0]?.filename;
-  if (!filename) {
-    throw new Error('npm pack did not return a tenancy tarball filename');
-  }
-  return path.join(destinationDirectory, filename);
 }
 
 function createConsumerManifest(baseManifest, lane, tarballPath) {
@@ -293,7 +268,7 @@ function runLane(workspaceDirectory, temporaryDirectory, tarballPath, lane, data
       env: strictInstallEnvironment(temporaryDirectory),
     });
     assertInstalledVersions(consumerDirectory, lane);
-    const shape = assertInstalledPackageShape(consumerDirectory);
+    const shape = assertInstalledPackageShape(consumerDirectory, tarballPath);
     assertPackagedBin(consumerDirectory, shape);
     if (lane.optionalPeerProfile === 'none') {
       assertOptionalPeersAbsent(consumerDirectory, shape.packageDirectory);
@@ -325,7 +300,8 @@ function runLane(workspaceDirectory, temporaryDirectory, tarballPath, lane, data
   }
 }
 
-function main(args = process.argv.slice(2)) {
+function main(argv = process.argv.slice(2)) {
+  const { args, tarballPath: candidate } = readTarballOption(argv);
   const workspaceDirectory = path.resolve(__dirname, '..');
   const postgres = args.at(-1) === '--postgres';
   const lanes = selectCompatibilityLanes(postgres ? args.slice(0, -1) : args);
@@ -339,7 +315,7 @@ function main(args = process.argv.slice(2)) {
   );
 
   try {
-    const tarballPath = packPackage(workspaceDirectory, temporaryDirectory);
+    const tarballPath = candidate ?? packPackage(workspaceDirectory, temporaryDirectory);
     for (const lane of lanes) {
       runLane(workspaceDirectory, temporaryDirectory, tarballPath, lane, databaseUrl);
     }

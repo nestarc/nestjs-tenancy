@@ -7,11 +7,10 @@ type PrismaRawExecutor = (
   ...values: unknown[]
 ) => Promise<unknown>;
 
-interface PrismaInternalClient {
+interface PrismaBatchClient {
   $extends(extension: unknown): unknown;
   $transaction<T extends readonly unknown[]>(queries: T): Promise<unknown[]>;
   $executeRaw: PrismaRawExecutor;
-  _createItxClient?: (txInfo: unknown) => { $executeRaw: PrismaRawExecutor };
 }
 
 interface PrismaOperationContext {
@@ -19,12 +18,6 @@ interface PrismaOperationContext {
   operation: string;
   args: Record<string, any>;
   query: (args: Record<string, any>) => Promise<unknown>;
-  __internalParams?: {
-    transaction?: {
-      kind?: string;
-      [key: string]: unknown;
-    };
-  };
 }
 
 export interface PrismaTenancyExtensionOptions {
@@ -58,26 +51,6 @@ export interface PrismaTenancyExtensionOptions {
    * @default true
    */
   failClosed?: boolean;
-  /**
-   * Enable transparent interactive transaction support.
-   *
-   * When enabled, the extension detects interactive transactions
-   * (`$transaction(async (tx) => ...)`) and sets the RLS context
-   * on the transaction's connection directly.
-   *
-   * Relies on Prisma internal APIs (`__internalParams`, `_createItxClient`).
-   * Extension creation verifies `_createItxClient`, but Prisma does not expose a
-   * public way to validate the full `__internalParams.transaction` shape.
-   * A Prisma internal change can therefore bypass transparent detection.
-   *
-   * For an alternative that uses only public Prisma APIs, see `tenancyTransaction()`.
-   *
-   * @deprecated Use `tenancyTransaction()` for interactive transactions. This
-   * compatibility-sensitive mode is supported through v0.16.x and scheduled
-   * for removal in v0.17.0.
-   * @default false
-   */
-  interactiveTransactionSupport?: boolean;
 }
 
 /**
@@ -103,10 +76,10 @@ export interface PrismaTenancyExtensionOptions {
  * - `failClosed`: Throw when model queries run without tenant context (default: true)
  *
  * **Interactive transactions:**
- * By default, the batch `$transaction([set_config, query])` does not propagate into
- * interactive transactions (`$transaction(async (tx) => ...)`). Use the standalone
- * `tenancyTransaction()` helper (public APIs only). The deprecated
- * `interactiveTransactionSupport: true` mode remains for existing consumers.
+ * Open interactive transactions on a client without this extension. Use
+ * `tenancyTransaction()` on the raw root client to start a transaction, or pass
+ * `tenancyTransactionCallback()` to an existing transaction owner. Use the
+ * supplied transaction client for all queries and set tenant fields explicitly.
  *
  * Usage:
  * ```typescript
@@ -119,6 +92,17 @@ export function createPrismaTenancyExtension(
   tenancyService: TenancyService,
   options?: PrismaTenancyExtensionOptions,
 ) {
+  if (
+    options && 'interactiveTransactionSupport' in options &&
+    options.interactiveTransactionSupport === true
+  ) {
+    throw new Error(
+      '[@nestarc/tenancy] `interactiveTransactionSupport` was removed in 0.17.0. ' +
+      'Use `tenancyTransaction()` on the raw root client to open a transaction ' +
+      'or pass `tenancyTransactionCallback()` to the transaction owner.',
+    );
+  }
+
   const settingKey = tenancyService.resolveDbSettingKey(
     options?.dbSettingKey,
   );
@@ -127,21 +111,11 @@ export function createPrismaTenancyExtension(
   const tenantIdField = options?.tenantIdField ?? 'tenant_id';
   const failClosedMode = options?.failClosed ?? true;
 
-  const itxSupport = options?.interactiveTransactionSupport === true;
-
   return Prisma.defineExtension((prisma): any => {
     // Prisma's defineExtension callback receives a Client type that
     // doesn't fully expose $executeRaw/$transaction in its generic form.
     // Cast to access these methods which are available at runtime.
-    const baseClient = prisma as unknown as PrismaInternalClient;
-
-    if (itxSupport && typeof baseClient._createItxClient !== 'function') {
-      throw new Error(
-        '[@nestarc/tenancy] `interactiveTransactionSupport` requires Prisma internal API ' +
-        '`_createItxClient` which is not available in this Prisma version. ' +
-        'Either upgrade/downgrade Prisma, or use `tenancyTransaction()` instead.',
-      );
-    }
+    const baseClient = prisma as unknown as PrismaBatchClient;
 
     return baseClient.$extends({
       query: {
@@ -151,7 +125,6 @@ export function createPrismaTenancyExtension(
             operation,
             args,
             query,
-            __internalParams,
           }: PrismaOperationContext) {
             const tenantId = tenancyService.getCurrentTenant();
 
@@ -189,16 +162,6 @@ export function createPrismaTenancyExtension(
                     update: stripTenantField(args.update, tenantIdField),
                   };
                   break;
-              }
-            }
-
-            if (itxSupport) {
-              const txInfo = __internalParams?.transaction;
-
-              if (txInfo?.kind === 'itx') {
-                const itxClient = baseClient._createItxClient!(txInfo);
-                await itxClient.$executeRaw`SELECT set_config(${settingKey}, ${tenantId}, TRUE)`;
-                return query(args);
               }
             }
 

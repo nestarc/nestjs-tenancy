@@ -13,7 +13,7 @@
 | 시점 | 목표 | 완료 기준 |
 | --- | --- | --- |
 | 1주차 | **독립 설치와 출시 절차 확립** | 로컬 구현·검증 완료. 필수 CI 분리(T1), 선택 의존성 없는 설치와 워커 주입(T2)을 회귀 테스트로 확인했다. |
-| 2~3주차 | **0.17.0** · Prisma 트랜잭션 이관 | T3에서 비공개 API 의존을 제거한다. 실제 PostgreSQL에서 두 트랜잭션 경로가 격리·롤백 검사를 통과한다. RPC는 0.x 동작을 유지한다. |
+| 2~3주차 | **0.17.0** · Prisma 트랜잭션 이관 | 로컬 후보 구현·필수 검증 완료. 두 트랜잭션 경로의 격리·롤백과 0.16.7 복구를 확인했다. RPC는 0.x 동작을 유지한다. |
 | 4주차 | **1.0.0-rc.0** · RPC 기본값 전환 | T4에서 수신 ID 검증을 HTTP와 맞추고 T5에서 공개 API를 동결한다. 필수 검사를 통과한 후보를 `next`로 배포한다. |
 | 5~6주차 | **출시 후보(RC) 검증** | T6에서 신규 앱·기존 앱·워커의 전환과 복구를 확인한다. 마지막 런타임 동작 변경부터 14일간 관찰한다. |
 | 7주차 | **1.0.0 정식 출시** | 정식 버전으로 다시 패키징한다. 출시 체크리스트를 통과한 파일을 `latest`로 배포한 뒤 npm에서 재설치한다. |
@@ -64,7 +64,7 @@
 
 ### T3. 0.17.0에서 Prisma 비공개 API 의존을 제거한다
 
-[기존 제거 결정](https://github.com/nestarc/nestjs-tenancy/blob/ba295fd49c9dc0f406986385b583f5325611c782/docs/2026-08-30-deprecated-api-removal-adr.md)에 따라 [확장 옵션](./src/prisma/prisma-tenancy.extension.ts)에서 `interactiveTransactionSupport`를 제거한다. `_createItxClient`와 `__internalParams`에 의존하는 실행 경로도 삭제한다.
+[기존 제거 결정](https://github.com/nestarc/nestjs-tenancy/blob/ba295fd49c9dc0f406986385b583f5325611c782/docs/2026-08-30-deprecated-api-removal-adr.md)에 따라 [확장 옵션](./src/prisma/prisma-tenancy.extension.ts)에서 `interactiveTransactionSupport`를 제거했다. `_createItxClient`와 `__internalParams`에 의존하는 실행 경로도 삭제했다. [이관 예제](./README.md#migrating-transactions-to-0170)는 두 버전에서 모두 사용할 수 있다.
 
 | 지금 사용하는 방식 | 0.16.7에서 미리 할 변경 | 검증할 결과 |
 | --- | --- | --- |
@@ -74,7 +74,24 @@
 
 [PostgreSQL 워커 예제](./test/compat/fixture/templates/background.ts)에서는 앱이 Prisma 트랜잭션을 직접 관리한다. 이 예제로 테넌트 충돌 시 업무 콜백 호출 0회, 실패 시 반영된 변경 0건, A·B가 작업을 마친 뒤 재사용한 연결에서 이전 테넌트의 행 0건을 검증한다.
 
-타입 테스트에서는 삭제한 옵션의 `true`와 `false`를 모두 거부한다. JavaScript 설정에 `true`가 남아 있으면 확장 생성 중 대체 API를 안내하며 중단하는 방안을 권장한다. [PostgreSQL](./test/e2e/prisma-extension.e2e-spec.ts)과 [PgBouncer](./test/e2e/pgbouncer/pgbouncer.e2e-spec.ts)의 기존 투명 모드 테스트는 같은 실패·동시성 시나리오를 두 헬퍼 경로로 옮긴다.
+설치한 패키지의 타입 테스트에서는 삭제한 옵션의 `true`와 `false`를 모두 거부한다. JavaScript에서 `true`가 남아 있으면 확장 생성 중 대체 API를 안내하며 중단한다. 기존 JavaScript의 `false`는 무시한다. [PostgreSQL](./test/e2e/prisma-extension.e2e-spec.ts)과 [PgBouncer](./test/e2e/pgbouncer/pgbouncer.e2e-spec.ts)의 기존 자동 감지 테스트를 두 헬퍼로 이전했다.
+
+### 2~3주차 로컬 검증 기록
+
+2026-12-26에 `3873502` 기반 작업 트리에서 만든 `@nestarc/tenancy@0.17.0` 후보를 검증했다. npm 배포와 원격 CI 실행은 포함하지 않았다.
+
+| 검사 | 결과 |
+| --- | --- |
+| 타입·린트 2종·빌드·커버리지 | Node 24.23.0과 선택 연동 파일을 뺀 Node 22.23.4에서 핵심 테스트 각 980개 통과. 구문 98.15%, 분기 96.43%, 함수 100%, 줄 98.78% |
+| PostgreSQL 16 | 46개 통과. 두 API에서 A·B 동시 읽기·쓰기, raw SQL, 타 테넌트 수정·삭제 0건, 교차 삽입 거부 후 첫 쓰기 롤백 확인 |
+| PgBouncer | Prisma 6.19.3의 native·PrismaPg 55개와 Prisma 7.10.1의 PrismaPg 31개 통과. 단일·병렬 연결, 타임아웃, 재연결, 테넌트 충돌 검증 |
+| 패키지 | 동일 파일로 최소·전체 구성 2개, NestJS 10·11·12 × Prisma 6·7 조합 6개와 실제 DB 워커를 검증. 9회 모두 설치 잠금 파일의 SHA-512 값 일치 |
+| 예제 및 복구 | HTTP/API 예제 21개와 이전 예제 컴파일, 일회성 DB의 `doctor --active`와 Redis 3개 통과. [스타터](./examples/starter/verify.ts)에서 0.16.7 → 0.17.0 → 0.16.7을 검증하고 원래 잠금 파일과 대조 |
+| 두 버전 동시 실행 | 동일 DB에서 각 버전이 상대 버전의 같은 테넌트 쓰기를 조회했다. 교차 삽입이 거부된 트랜잭션의 변경은 0건이었고 0.17.0 클라이언트 종료 후에도 0.16.7로 읽기·쓰기가 가능했다. |
+
+검증한 `nestarc-tenancy-0.17.0.tgz`의 무결성 값은 `sha512-3SPH+rBGN7/MPdQxduLUAwlRBv9/XueaqMT1Aiq3RCUF9VWwMXmWXUFlK44adkvIlcX4Cl+mJbo9q2hy1naDmQ==`이다. 새로 패키징하면 해당 파일로 다시 검증한다.
+
+배포 후 스타터의 0.16.7 고정 버전과 잠금 파일을 갱신한다. 사이트의 설치·이전·에이전트 가이드와 한국어 번역에 자동 감지 제거, 원본 Prisma 클라이언트 사용, 명시적 테넌트 필드와 복구 방법을 반영한다. 공개한 태그 기준으로 API 문서를 다시 생성한다.
 
 ### T4. 1.0.0에서 RPC 기본 검증을 HTTP와 맞춘다
 
@@ -126,7 +143,7 @@ RC 관찰 기간에는 같은 입력으로 0.17.x와 후보 버전의 RPC 거부
 아래 항목은 다른 Nestarc 패키지를 설치하지 않고 검증한다. DB가 필요한 검사는 모두 전용 일회성 환경에서 실행한다.
 
 - [ ] **소스 품질** — 타입 검사, 일반·타입 기반 린트, 빌드와 단위 테스트를 통과한다. [전체 커버리지 하한](./scripts/test-coverage.js)은 구문·줄 98%, 분기 95%, 함수 100%를 유지한다.
-- [ ] **독립 설치** — 깨끗한 환경에서 버전별로 한 번 만든 `.tgz`와 무결성 값을 기록한다. `npm run test:package`와 `npm run test:compat`가 같은 파일을 입력받도록 확장하고 최소 구성과 6개 호환 조합을 `--strict-peer-deps`로 설치한다. `npm ls`, `skipLibCheck: false`, Nest 부팅, CLI 실행을 통과한다.
+- [ ] **독립 설치** — 깨끗한 환경에서 버전별로 한 번 만든 `.tgz`와 무결성 값을 기록한다. `npm run test:package -- --tarball <file.tgz>`와 `npm run test:compat -- --tarball <file.tgz>`에 같은 파일을 전달한다. 최소 구성과 6개 호환 조합에서 `--strict-peer-deps`, `npm ls`, `skipLibCheck: false`, Nest 부팅과 CLI 실행을 검증한다.
 - [ ] **실제 DB 격리** — PostgreSQL에서 컨텍스트 없는 모델 쿼리 거부, A·B의 동시 읽기·쓰기, 테넌트 충돌, 실패 시 롤백을 검증한다. `test:compat:postgres`로 워커 동작을, Prisma 6·7의 고정 PgBouncer transaction 모드로 커밋·롤백·타임아웃 후 연결 재사용을 확인한다.
 - [ ] **신규·기존 앱** — `npm run test:docs:e2e`로 [NestJS 11 예제](./examples/quickstart/README.md)를 확인한다. NestJS 12 스타터는 현재 0.16.7에 고정돼 있으므로 임시 복사본에서 후보 파일로 교체해 검증한다. 두 앱과 워커의 전환·복구 결과를 남긴다.
 - [ ] **출시 준비** — 버전별 변경점·이관 예제·지원 종료일을 검토한다. [기존 출처 검증](./scripts/verify-release.js)에 GitHub 사전 출시 표시와 버전의 일치 검사를 더한다. 승인된 버전별 [npm 태그](https://docs.npmjs.com/cli/v11/commands/npm-publish/#tag)로 검증한 압축 파일을 그대로 배포한다.

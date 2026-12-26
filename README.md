@@ -14,6 +14,12 @@ Alice and Bob run [the same query](./examples/quickstart/app.ts). Each sees only
 
 The NestJS app [checks tenant membership](./examples/quickstart/auth.ts) before the query runs. `@nestarc/tenancy` sets the authorized tenant on the Prisma transaction, and [PostgreSQL row-level security (RLS)](./examples/quickstart/setup.sql) filters the rows.
 
+**0.17.0 is an unreleased candidate.** If you enabled
+`interactiveTransactionSupport`, [migrate on 0.16.7](#migrating-transactions-to-0170)
+before upgrading. Apps that only use ordinary model queries can keep their
+existing extension. [See all changes](./CHANGELOG.md#unreleased) or
+[test the candidate locally](#testing-the-0170-candidate).
+
 **[Create a NestJS 12 starter](#standalone-starter)** · [Run the repository demo](#quick-start) · [Add to an existing app](#add-to-an-existing-app) · [Requirements](#requirements) · [Benchmarks](#performance) · [API reference](#usage-reference) · [Docs](https://nestarc.dev/packages/tenancy/)
 
 ## Standalone starter
@@ -29,7 +35,7 @@ npm ci
 npm start
 ```
 
-Startup checks the three requests below and leaves the API running on `127.0.0.1:3000`. Press Ctrl+C to discard the temporary database. Use `npm test` in the new folder for a one-shot isolation test including writes. The [starter walkthrough](./examples/starter/README.md) explains the demo credentials and what to replace in your app.
+Startup checks the three requests below and leaves the API running on `127.0.0.1:3000`. Press Ctrl+C to discard the temporary database. Run `npm test` in the generated folder to check reads, writes and rollback with both transaction helpers. The [starter walkthrough](./examples/starter/README.md) explains the demo credentials and what to replace in your app.
 
 ## Quick Start
 
@@ -91,12 +97,13 @@ The first command checks documentation links, types, and HTTP contracts; the sec
 ## Add to an existing app
 
 Tenancy works with your existing authentication and authorization code.
-No other Nestarc package is required. Cache, events and OpenTelemetry are optional.
-The root and `/testing` entry points work without cache packages. Install the
-cache peers when using `@nestarc/tenancy/cache`.
-Published 0.16.7 still references OpenTelemetry in its declarations. If your
-project checks library declarations, keep `@opentelemetry/api@1.9.1` installed
-on that release. The current source removes this requirement.
+**No other Nestarc package is required.** The installation commands below
+use the published npm package. Check the version with `npm ls @nestarc/tenancy`.
+
+| Entry point | What to install |
+| --- | --- |
+| `@nestarc/tenancy` and `@nestarc/tenancy/testing` | With 0.17.0, cache, event and OpenTelemetry peers are optional even with `skipLibCheck: false`. On 0.16.7, keep `@opentelemetry/api@1.9.1` installed when checking library declarations. |
+| `@nestarc/tenancy/cache` | Install `@nestjs/cache-manager` and `cache-manager` versions compatible with your [NestJS version](#nestjs-12-compatibility). |
 
 Using HttpOnly sessions? Follow the [session cookie example](https://nestarc.dev/packages/tenancy/extractors#session-cookie-and-tenant-selection) to verify membership before resolving the tenant.
 
@@ -118,7 +125,7 @@ npm install pg dotenv
 1. Add a required tenant column to each tenant-scoped model. From the directory containing `schema.prisma` or `prisma/schema.prisma`, run [`npx @nestarc/tenancy init`](https://nestarc.dev/packages/tenancy/cli) in an interactive terminal. Review both outputs, `tenancy-setup.sql` and `tenancy.module-setup.ts`. Run `npx @nestarc/tenancy check` against that SQL before applying it with the provisioning role. Use a non-owner application role without `SUPERUSER` or `BYPASSRLS` privileges at runtime.
 2. Register verified authentication before Nest initialization. Register `TenancyModule.forRoot({ tenantExtractor: 'X-Tenant-Id', onTenantResolved: ... })`, with a hook that checks the principal's tenant membership. HTTP identifiers use UUID-like validation by default; [slug identifiers require a validator](https://nestarc.dev/packages/tenancy/extractors#path-parameter).
 3. Apply `createPrismaTenancyExtension(tenancyService)` to the Prisma client and expose that extended client through your application provider. Keep the raw client private. See [Prisma configuration](https://nestarc.dev/packages/tenancy/installation).
-4. Query through the extended client. For multiple operations in one interactive transaction, use [`tenancyTransaction()`](https://nestarc.dev/packages/tenancy/installation#interactive-transactions) and only its callback client. Write required tenant fields explicitly there.
+4. Use the extended client for ordinary model queries. For interactive transactions or raw SQL, [choose the helper that matches the transaction owner](#migrating-transactions-to-0170). Run all statements on the supplied `tx` and set required tenant fields explicitly.
 5. After applying the reviewed SQL, run `doctor` with the runtime application role to inspect the live database. Add `--active` to check row visibility for two tenants and context cleanup after commit and rollback. Set `DATABASE_URL` to the runtime role's connection URL and supply the fully qualified table, role name and two distinct tenant IDs that each have rows. For the seeded quickstart, the command is
 
    ```sh
@@ -129,11 +136,125 @@ npm install pg dotenv
 
    If you configured a custom setting key, pass the same `--db-setting-key` to `check` and `doctor`. For a custom tenant column, also pass `--tenant-column` to `doctor`. [CLI guide](https://nestarc.dev/packages/tenancy/cli)
 
+### Migrating transactions to 0.17.0
+
+**Both helpers are available in 0.16.7.** Search the application and shared
+configuration for `interactiveTransactionSupport` and review each call to
+`$transaction`. Replace automatic detection before installing 0.17.0.
+Deleting `true` alone leaves the old interactive transaction without automatic
+tenant setup.
+
+| Existing use | Change while still on 0.16.7 |
+| --- | --- |
+| Ordinary model queries | Keep `createPrismaTenancyExtension(service)`. Delete an explicit `interactiveTransactionSupport: false`. |
+| Tenancy should open a new transaction | Replace `scoped.$transaction(work)` with `tenancyTransaction(base, service, work, options)`. |
+| Your application opens the transaction | Use `base.$transaction(tenancyTransactionCallback(service, work), options)`. The owner controls commit, rollback, timeout and isolation. |
+| The owner already supplied a transaction client | Call `await tenancyTransactionCallback(service, work)(tx)` on that client. Do not open a nested transaction. |
+
+Here `base` is the private Prisma client **before** applying the tenancy
+extension. This example uses the quickstart's `Project` model. Choose one
+of the two return paths for your service. Authorize the tenant before the
+call and keep it fixed until the transaction finishes.
+
+```ts
+import {
+  tenancyTransaction, tenancyTransactionCallback, type TenancyService,
+} from '@nestarc/tenancy';
+import type { Prisma, PrismaClient } from './generated/client';
+
+export function createProject(
+  base: PrismaClient, service: TenancyService, name: string, owner: 'tenancy' | 'app',
+) {
+  const work = async (tx: Prisma.TransactionClient) => {
+    const project = await tx.project.create({
+      data: { name, tenant_id: service.getCurrentTenantOrThrow() },
+    });
+    return tx.project.findUniqueOrThrow({ where: { id: project.id } });
+  };
+  const options = { timeout: 5000 };
+  return owner === 'tenancy'
+    ? tenancyTransaction(base, service, work, options)
+    : base.$transaction(tenancyTransactionCallback(service, work), options);
+}
+```
+
+Use only the supplied `tx` for model operations and parameterized raw SQL
+inside the transaction. Both helpers require a tenant. The raw client does
+not apply the extension's `autoInjectTenantId`, `sharedModels` or `failClosed`
+options. Supply required tenant fields explicitly. The callback helper
+rejects an existing binding to a different tenant before running work.
+
+Remove the option from every configuration after migrating the calls.
+In 0.17.0, TypeScript rejects both values in option literals. At runtime,
+`true` throws when the extension is created and `false` is ignored.
+No schema, RLS policy or RPC format change is required.
+
+### Testing the 0.17.0 candidate
+
+Start from a checkout containing the 0.17.0 changes. These commands build
+one local package and check the same file across all supported combinations.
+They do not publish anything.
+
+```sh
+npm ci
+npm pack
+npm run test:package -- --tarball ./nestarc-tenancy-0.17.0.tgz
+npm run test:compat -- --tarball ./nestarc-tenancy-0.17.0.tgz
+```
+
+In a disposable copy of the [starter](#standalone-starter), save the
+0.16.7 manifest and lockfile together. Run the following commands in
+one shell with Docker running. Replace the sample path with the absolute
+path to the tarball you just built.
+
+```sh
+backup=$(mktemp -d)
+cp package.json package-lock.json "$backup/"
+npm ci --strict-peer-deps
+npm test
+
+npm install --save-exact --strict-peer-deps /path/to/nestarc-tenancy-0.17.0.tgz
+npm ls @nestarc/tenancy
+npm test
+```
+
+The starter expects Alice and Bob to see only their own projects, Alice's
+request for Bob's tenant to return `403`, and a rolled-back write to disappear.
+To verify rollback, restore both files in the same shell and rerun the test.
+
+```sh
+cp "$backup/package.json" "$backup/package-lock.json" .
+npm ci --strict-peer-deps
+npm ls @nestarc/tenancy
+npm test
+```
+
+For a deployed application, restore the working 0.16.7 build and lockfile
+together. Keep the explicit transaction calls.
+
+### Transaction wrappers
+
+If the owner wraps Prisma's transaction client, forward the numeric row count
+from `$executeRaw` to `tenancyTransactionCallback()`.
+
+| Result from `$executeRaw` | What the transaction owner sees |
+| --- | --- |
+| Number `1` | Tenant binding succeeded. The helper runs the business callback on that transaction. |
+| Number `0` | The transaction is already bound to another tenant. The helper rejects before running the callback. |
+| Any other value, including `undefined` or the string `"1"` | The helper rejects with `Invalid tenant binding row count`. Check the wrapper's return value. |
+| Rejected promise | The original database error reaches the owner. |
+
 ### Tenant-scoping an audit transaction
 
-This example is optional. You can also pass `tenancyTransactionCallback()`
-directly to `$transaction` on the raw Prisma client without installing an
-audit package.
+**Optional integration for 0.16.x.** We verified this example with Tenancy
+0.16.7, audit-log 0.7.0 and soft-delete 0.7.5. Both `@nestarc/soft-delete`
+0.7.5 and 0.7.6 exclude Tenancy 0.17.0 from their peer range. Check
+`npm ls @nestarc/tenancy @nestarc/soft-delete` before upgrading. If you use
+that combination, wait for a compatible version and keep strict peer checks
+enabled. Standalone apps can use the [Prisma example](#migrating-transactions-to-0170).
+
+<details>
+<summary>Show the audit and soft-delete example for Tenancy 0.16.7</summary>
 
 Pass `tenancyTransactionCallback()` directly to
 `withAuditTransaction()` when `@nestarc/audit-log` owns the transaction. Build
@@ -170,37 +291,23 @@ await lifecycle.withAuditTransaction(tenancyTransactionCallback(
 ));
 ```
 
-Use the transaction owner's callback client for all database work. The wrapper sets
-the transaction-local RLS key before invoking your callback and rejects a missing
-tenant or a setting already bound to another tenant. Keep one authorized tenant
-throughout the transaction. Supply tenant fields explicitly for inserts. The
-transaction owner controls commit, rollback and transaction options.
-
-If the owner wraps the Prisma transaction client, its `$executeRaw` method must
-return Prisma's numeric row count to `tenancyTransactionCallback()`.
-
-| Result from `$executeRaw` | What the transaction owner sees |
-| --- | --- |
-| Number `1` | Tenant binding succeeded. The helper runs the business callback on that transaction. |
-| Number `0` | The transaction is already bound to another tenant. The helper rejects before running the callback. |
-| Any other value, including `undefined` or the string `"1"` | The helper rejects with `Invalid tenant binding row count`. Check the wrapper's return value. |
-| Rejected promise | The original database error reaches the owner. |
-
 The example assumes an `Invoice` model with a soft-delete field, an installed
 audit table, and RLS policies enforced for the application role. Configure
 `databaseMapping` on the audit extension for mapped models or columns.
 For tenancy-owned transactions continue to use `tenancyTransaction()`.
 
-Run `npm run test:e2e:audit-lifecycle` with Docker to exercise the packaged
-candidate with `audit-log@0.7.0` and `soft-delete@0.7.5` against PostgreSQL.
+To reproduce the optional check with Docker, pass a compatible tarball to
+`node test/ecosystem/audit-lifecycle/run.mjs /path/to/nestarc-tenancy-0.16.7.tgz`
+from the checkout. Keep strict peer resolution enabled.
+
+</details>
 
 ### Tenant-scoping a background task
 
-In the current source, `TenancyModule.forRoot()` and `forRootAsync()` both
-export `TenancyContext`. Register the module once and inject `TenancyContext`
-and `TenancyService` into a worker in any module. This module export is
-unreleased. Version 0.16.7 exports the class from the package but does not
-make its provider available to other modules.
+In 0.17.0, register `TenancyModule.forRoot()` or `TenancyModule.forRootAsync()`
+once. Workers in other modules can inject both `TenancyContext` and
+`TenancyService`. Version 0.16.7 exports the class from the package but
+does not expose its Nest provider to other modules.
 
 Have the host recheck the principal's membership and permission for the task
 before each attempt. Establish the authorized tenant with `context.run(tenantId, callback)`
@@ -318,7 +425,7 @@ Guides live on the official site. Check each generated API reference's source re
 - **Fail-closed is enabled for model queries.** Missing context throws `TenancyContextRequiredError` unless explicitly bypassed at the client layer. `sharedModels` and `withoutTenant()` skip extension hooks; they do not disable database RLS or grant administrative access. [Details](https://nestarc.dev/packages/tenancy/installation#extension-options)
 - **Raw SQL uses an explicit transaction.** `$queryRaw` and `$executeRaw` are outside the model extension. Open a transaction with `tenancyTransaction()`, or pass `tenancyTransactionCallback()` to the component that opens it. Run parameterized SQL on the callback client so it uses the same connection as the tenant setting.
 - **Interactive transactions use the helper.** The default extension's batch transaction does not automatically work inside a Prisma interactive transaction. The helper's raw transaction client does not auto-inject tenant fields. [Transaction contract](https://nestarc.dev/packages/tenancy/installation#interactive-transactions)
-- **Non-HTTP transports need their own trust boundary.** Kafka, Bull, and gRPC restoration need an explicit validator and producer-to-tenant authorization. WebSocket inbound enforcement is not provided. [RPC guide](https://nestarc.dev/packages/tenancy/microservice#inbound-context-restoration)
+- **RPC validation remains opt-in in 0.17.0.** Without `validateTenantId`, the Kafka, Bull and gRPC interceptor accepts nonempty tenant IDs. Configure the validator on each inbound interceptor to enforce your ID format. The host must authenticate the producer and authorize tenant access. WebSocket inbound enforcement is not provided. [RPC guide](https://nestarc.dev/packages/tenancy/microservice#inbound-context-restoration)
 - **Diagnostics and events do not await asynchronous work.** Missing-context hooks and tenancy event listeners must return their asynchronous work's promise for rejection handling. Returned promise rejections and synchronous throws are logged; the missing-context policy still takes effect synchronously. Detached work remains the application's responsibility.
 - **Adapter and pooler support has conditions.** Public structural request types do not prove every adapter hook works; review [HTTP prerequisites](https://nestarc.dev/packages/tenancy/installation#http-adapter-prerequisites). The pinned self-hosted PgBouncer transaction-mode matrix has a [specific contract](https://nestarc.dev/packages/tenancy/installation#pgbouncer-transaction-mode); managed poolers and Data Proxy require separate validation.
 
@@ -327,7 +434,7 @@ Guides live on the official site. Check each generated API reference's source re
 
 ## Requirements
 
-| Dependency | 0.16.7 requirement |
+| Dependency | 0.17.0 requirement |
 | --- | --- |
 | Node.js | `^22.23.4 \|\| ^24.22.1` |
 | NestJS | 10, 11 or `^12.0.1` |
@@ -393,6 +500,13 @@ The list took longer with the extension in all four runs, by **0.122–0.208 ms*
 
 Use these figures to budget for warm, sequential reads. HTTP request handling, writes, and connection-pool contention under concurrent load require separate measurements. The reports include every timed call and the source hashes. [Reproduction steps](./benchmarks/README.md) · [Run 1](./benchmarks/results/0.16.6/run-1.json) · [Run 2](./benchmarks/results/0.16.6/run-2.json) · [Run 3](./benchmarks/results/0.16.6/run-3.json) · [Run 4](./benchmarks/results/0.16.6/run-4.json)
 
+## Changes in 0.17.0
+
+- [Switch to explicit transactions](#migrating-transactions-to-0170). Automatic
+  interactive transaction detection and its private Prisma hooks are removed.
+- Inject `TenancyContext` from other Nest modules and compile the root and testing
+  exports without OpenTelemetry. [Candidate changes](./CHANGELOG.md#unreleased)
+
 ## Changes in 0.16.7
 
 - NestJS 12 applications can use the [public types and optional integrations](#nestjs-12-compatibility) with TypeScript NodeNext. NestJS 10 and 11 remain supported.
@@ -404,7 +518,7 @@ Use these figures to budget for warm, sequential reads. HTTP request handling, w
 
 - **CI upgrade from 0.16.5.** Both `tenancy init` and `tenancy init --dry-run` exit with code 1 when standard input is not a terminal. Generate and review `tenancy-setup.sql` interactively. In CI, run `npx @nestarc/tenancy check` from the project directory to compare that file with the Prisma schema. [Setup and live database checks](#add-to-an-existing-app)
 - **Generated HTTP setup.** Every extractor example checks the authenticated user's membership in the selected tenant. Register authentication before Nest initializes. For the JWT extractor, authenticate the same token the extractor reads. [HTTP configuration](https://nestarc.dev/packages/tenancy/extractors)
-- **Prisma transaction wrappers.** If `tenancyTransactionCallback()` reports `Invalid tenant binding row count`, check that the wrapper returns the numeric result from Prisma's `$executeRaw`. [Binding results and audit transaction example](#tenant-scoping-an-audit-transaction)
+- **Prisma transaction wrappers.** If `tenancyTransactionCallback()` reports `Invalid tenant binding row count`, check that the wrapper returns the numeric result from Prisma's `$executeRaw`. [Binding results](#transaction-wrappers) · [Audit transaction example](#tenant-scoping-an-audit-transaction)
 
 <a id="changes-in-0165"></a>
 <a id="changes-in-0164"></a>

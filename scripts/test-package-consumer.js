@@ -4,6 +4,7 @@
  * shape from isolated consumer projects.
  */
 const { execFileSync, spawnSync } = require('child_process');
+const { createHash } = require('node:crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -56,6 +57,19 @@ function run(command, args, options = {}) {
     stdio: 'inherit',
     ...options,
   });
+}
+
+// Reuse one candidate across the package, peer matrix and PostgreSQL checks.
+function readTarballOption(args) {
+  const index = args.indexOf('--tarball');
+  if (index === -1) return { args };
+  const file = args[index + 1];
+  if (!file?.endsWith('.tgz') || args.lastIndexOf('--tarball') !== index) {
+    throw new Error('Expected one --tarball <path.tgz>');
+  }
+  const tarballPath = path.resolve(file);
+  if (!fs.statSync(tarballPath).isFile()) throw new Error('Expected a tarball file');
+  return { tarballPath, args: [...args.slice(0, index), ...args.slice(index + 2)] };
 }
 
 function packPackage(workspaceDirectory, temporaryDirectory) {
@@ -178,6 +192,12 @@ function assertStandaloneBuild(packageDirectory) {
   for (const file of fs.readdirSync(dist, { recursive: true })) {
     if (!/\.(?:js|d\.ts)$/.test(file)) continue;
     const source = fs.readFileSync(path.join(dist, file), 'utf8');
+    if (/\b(?:__internalParams|_createItxClient)\b/.test(source)) {
+      throw new Error(`Unexpected private Prisma API in ${file}`);
+    }
+    if (file.endsWith('.d.ts') && /\binteractiveTransactionSupport\b/.test(source)) {
+      throw new Error(`Removed transaction option in ${file}`);
+    }
     // Inspect imports and require() calls, not comments or CLI help text.
     const imports = ts.preProcessFile(source, true, true);
     for (const ref of [...imports.importedFiles, ...imports.typeReferenceDirectives]) {
@@ -186,7 +206,7 @@ function assertStandaloneBuild(packageDirectory) {
   }
 }
 
-function assertInstalledPackageShape(consumerDirectory) {
+function assertInstalledPackageShape(consumerDirectory, tarballPath) {
   const manifestPath = packageManifestPath(
     consumerDirectory,
     '@nestarc/tenancy',
@@ -194,6 +214,13 @@ function assertInstalledPackageShape(consumerDirectory) {
   const packageDirectory = path.dirname(manifestPath);
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   const lock = JSON.parse(fs.readFileSync(path.join(consumerDirectory, 'package-lock.json'), 'utf8'));
+  const expected = require('../package.json');
+  const integrity = 'sha512-' + createHash('sha512').update(fs.readFileSync(tarballPath)).digest('base64');
+  if (manifest.name !== expected.name || manifest.version !== expected.version ||
+      lock.packages['node_modules/@nestarc/tenancy']?.integrity !== integrity) {
+    throw new Error(`Expected the supplied ${expected.name}@${expected.version} tarball (${integrity})`);
+  }
+  console.log(`[package-consumer] verified ${manifest.name}@${manifest.version} ${integrity}`);
   assertStandaloneDependencies(manifest, lock);
   assertStandaloneBuild(packageDirectory);
 
@@ -339,7 +366,7 @@ function runProfile(
     });
     run('npm', ['ls', '--depth=0'], { cwd: consumerDirectory });
 
-    const packageShape = assertInstalledPackageShape(consumerDirectory);
+    const packageShape = assertInstalledPackageShape(consumerDirectory, tarballPath);
     if (profile.id === 'public-shape') {
       run(process.execPath, [
         '--test', path.join(workspaceDirectory, 'test', 'package-consumer', 'declaration-guidance.test.mjs'),
@@ -359,14 +386,16 @@ function runProfile(
   }
 }
 
-function main() {
+function main(args = process.argv.slice(2)) {
+  const input = readTarballOption(args);
+  if (input.args.length) throw new Error('Usage: test-package-consumer.js [--tarball <path.tgz>]');
   const workspaceDirectory = path.resolve(__dirname, '..');
   const temporaryDirectory = fs.mkdtempSync(
     path.join(os.tmpdir(), 'nestarc-tenancy-package-consumer-'),
   );
 
   try {
-    const tarballPath = packPackage(workspaceDirectory, temporaryDirectory);
+    const tarballPath = input.tarballPath ?? packPackage(workspaceDirectory, temporaryDirectory);
     for (const profile of PACKAGE_CONSUMER_PROFILES) {
       runProfile(
         workspaceDirectory,
@@ -405,4 +434,5 @@ module.exports = {
   main,
   normalizePackagePath,
   packPackage,
+  readTarballOption,
 };

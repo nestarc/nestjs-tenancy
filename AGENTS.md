@@ -17,6 +17,8 @@ Use `npm run typecheck`, `npm run lint`, `npm run lint:typed`, and relevant Jest
 
 Use `npm run test:package` and `npm run test:compat` to verify standalone tarballs. Run `npm run test:integrations` for the optional workflow and its runner tests. The separate `.github/workflows/integrations.yml` lists the three optional PostgreSQL suites. Keep those jobs independent of the required CI and release workflows.
 
+To verify one release candidate, build and pack once with `npm pack`. Append `-- --tarball /path/to/candidate.tgz` to `npm run test:package`, `npm run test:compat` and `npm run test:compat:postgres`. The last command needs a disposable `TENANCY_TEST_DATABASE_URL`. Compare the logged integrity values with the packed file before publishing.
+
 For documentation and quickstart changes, run `npm run test:docs` (tracked links, HTTP/API snippet fixtures, and the executable example); run `npm run test:docs:e2e` for database behavior using the example's isolated database. Use the documented Docker/setup commands, not an existing application database. Benchmark fixtures can reset tables: follow `benchmarks/README.md` and record provenance for any published measurements.
 
 ## Public contracts and documentation

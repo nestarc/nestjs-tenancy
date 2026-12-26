@@ -4,18 +4,63 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+<a id="unreleased"></a>
 
-### Standalone installation and background workers
+## [0.17.0] - Unreleased
 
-- Compile the root and testing entry points with `skipLibCheck: false` without
-  installing OpenTelemetry, cache or event peers. Libraries can emit declarations
-  using the type-only exports `TenancySpan`, `TenancySpanAttributes`,
-  `TenancySpanContext` and `TenancyTraceState`.
-- Export the existing `TenancyContext` provider from both `TenancyModule.forRoot()`
-  and `forRootAsync()` for injection alongside `TenancyService` in other modules.
-- Run cross-package integration checks separately from the required CI and
-  release checks. The standalone package, worker and database checks remain required.
+### Breaking change in Prisma transactions
+
+The Prisma extension no longer detects interactive transactions automatically.
+This removes its dependency on Prisma's private `__internalParams` and
+`_createItxClient` APIs. The `interactiveTransactionSupport` option was
+deprecated in 0.15.0 and last supported in 0.16.x.
+
+| Your current configuration | Action before upgrading |
+| --- | --- |
+| No option, ordinary model queries only | Keep the extension. The default `failClosed: true` behavior is unchanged. |
+| `interactiveTransactionSupport: false` | Delete the option. TypeScript rejects the old option in object literals. JavaScript still runs ordinary queries with the flag set to `false`. |
+| `interactiveTransactionSupport: true` | [Migrate on 0.16.7](./README.md#migrating-transactions-to-0170) before removing the option. Passing `true` at runtime now throws when creating the extension. |
+
+Use `tenancyTransaction()` to start a transaction on the raw Prisma client.
+If your application owns the transaction, use `tenancyTransactionCallback()`.
+Run every statement on the supplied `tx` and set required tenant fields on writes.
+The upgrade requires no database schema or RLS policy changes. RPC tenant ID
+validation remains opt-in.
+
+### Standalone installation and workers
+
+- The root and `/testing` entry points now compile with `skipLibCheck: false` when
+  the optional OpenTelemetry, cache and event packages are absent. Libraries can
+  emit declarations with the new type-only exports `TenancySpan`,
+  `TenancySpanAttributes`, `TenancySpanContext` and `TenancyTraceState`.
+- Both `TenancyModule.forRoot()` and `forRootAsync()` export the existing
+  `TenancyContext` provider. [Workers in other modules](./README.md#tenant-scoping-a-background-task)
+  can inject it alongside `TenancyService` without registering another provider.
+- Cross-package checks run separately from required CI. No other Nestarc package
+  is needed to install, test or release Tenancy.
+
+### Optional integration compatibility
+
+Strict installation with `@nestarc/soft-delete@0.7.5` failed with `ERESOLVE`.
+Both 0.7.5 and 0.7.6 declare a Tenancy peer range of `^0.15.0 || ^0.16.0`.
+The [audit and recovery example](./README.md#tenant-scoping-an-audit-transaction)
+passed with Tenancy 0.16.7, audit-log 0.7.0 and soft-delete 0.7.5. The 0.17.0
+combination could not reach the database tests.
+
+### Local verification of 0.17.0
+
+- All 980 core tests passed on each of Node.js 22.23.4 and 24.23.0. The Node.js
+  22 run used a checkout without the optional integration workflow and fixtures.
+- [One packed candidate](./README.md#testing-the-0170-candidate) passed both
+  installation profiles, all six NestJS 10–12 and Prisma 6–7 combinations,
+  and the PostgreSQL worker test. All nine installs matched its SHA-512 integrity.
+- PostgreSQL passed 46 tests. PgBouncer passed 55 tests with Prisma 6.19.3
+  and 31 with 7.10.1. Both helpers isolated concurrent tenants and cleaned up
+  after rollback and timeout. The callback helper rejected a conflicting
+  tenant before application work began.
+- The starter passed the upgrade from 0.16.7 and rollback to its original
+  lockfile. A separate shared-database run verified that both versions could
+  read each other's committed writes for the same tenant.
 
 ## [0.16.7] - 2026-12-18
 

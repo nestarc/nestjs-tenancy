@@ -12,6 +12,7 @@ import { Prisma } from '@prisma/client/extension';
 import {
   createPrismaTenancyExtension,
   tenancyTransaction,
+  tenancyTransactionCallback,
   TenancyContext,
   TenancyEventService,
   TenancyEvents,
@@ -37,8 +38,17 @@ type CacheTrackBy = {
   ): Promise<string | undefined> | string | undefined;
 };
 
-// Transparent transaction compatibility remains public through v0.16.x.
-const deprecatedExtensionOptions: PrismaTenancyExtensionOptions = {
+const extensionOptions: PrismaTenancyExtensionOptions = {
+  failClosed: true,
+  autoInjectTenantId: true,
+};
+// Both settings must disappear from the installed declarations in every lane.
+const legacyEnabled: PrismaTenancyExtensionOptions = {
+  // @ts-expect-error Removed in 0.17.0. JavaScript callers get migration guidance.
+  interactiveTransactionSupport: true,
+};
+const legacyDisabled: PrismaTenancyExtensionOptions = {
+  // @ts-expect-error Explicit false must also be removed from typed configuration.
   interactiveTransactionSupport: false,
 };
 const resolvedEvent: TenantResolvedEvent = {
@@ -201,9 +211,12 @@ async function verifyConsumer(registration: DynamicModule): Promise<void> {
     if (testTenant !== 'test-tenant' || context.getTenantId() !== null) {
       throw new Error('Testing subpath did not isolate the tenant context');
     }
-    const extension = acceptPrismaExtension(
-      createPrismaTenancyExtension(service, deprecatedExtensionOptions),
+    assert.throws(
+      () => createPrismaTenancyExtension(service, legacyEnabled),
+      /interactiveTransactionSupport.*tenancyTransaction\(\).*tenancyTransactionCallback\(\)/,
     );
+    assert.doesNotThrow(() => createPrismaTenancyExtension(service, legacyDisabled));
+    const extension = acceptPrismaExtension(createPrismaTenancyExtension(service, extensionOptions));
     if (typeof extension !== 'function') {
       throw new Error('Prisma extension factory did not return an extension');
     }
@@ -252,6 +265,17 @@ async function verifyConsumer(registration: DynamicModule): Promise<void> {
     ) {
       throw new Error('Transaction options were not forwarded');
     }
+
+    const run = tenancyTransactionCallback(service, async (tx) => {
+      assert.equal(tx, transactionContext);
+      return service.getCurrentTenantOrThrow();
+    });
+    assert.equal(await context.run('owner-b', () => transactionClient.$transaction(run)), 'owner-b');
+    assert.deepEqual(settingValues, [
+      'compat.current_tenant', 'owner-b',
+      'compat.current_tenant', 'compat.current_tenant', 'owner-b',
+    ]);
+    assert.equal(context.getTenantId(), null);
   } finally {
     await moduleRef.close();
   }
