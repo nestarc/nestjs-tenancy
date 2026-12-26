@@ -39,7 +39,8 @@ const config: Config = {
   moduleFileExtensions: ['js', 'json', 'ts'],
   rootDir: '.',
   testRegex: '.*\\.spec\\.ts$',
-  testPathIgnorePatterns: ['/test/e2e/', '/test/ecosystem/fixture/'],
+  testPathIgnorePatterns: ['/test/e2e/', '/test/ecosystem/'],
+  modulePathIgnorePatterns: ['<rootDir>/test/ecosystem/'],
   transform: {
     '^.+\\.ts$': [
       'ts-jest',

@@ -1,10 +1,12 @@
 import 'reflect-metadata';
+import type { Attributes, Span } from '@opentelemetry/api';
 import {
   TenancyContext,
   TenantContextDiagnostics,
   TenantContextInterceptor,
   TenancyEvents,
   TenancyService,
+  TenancyTelemetryService,
   type InvalidTenantContextDiagnostic,
   type TenantContextInterceptorOptions,
   type TenantIdValidator,
@@ -67,6 +69,18 @@ async function main(): Promise<void> {
   }
 
   const context = new TenancyContext();
+  const telemetry = new TenancyTelemetryService({
+    ...moduleOptions, telemetry: { createSpans: true },
+  });
+  await telemetry.onModuleInit();
+  const attributes: Attributes = { attempt: 1, sampled: true, tags: ['test'] };
+  const span: Span | null = telemetry.startSpan('test', attributes);
+  if (!span) throw new Error('Expected a span from the installed OpenTelemetry peer');
+  const compatible: NonNullable<ReturnType<typeof telemetry.startSpan>> = span;
+  const code: number = 1;
+  compatible.setStatus({ code }).setAttributes(attributes).addEvent('ready').end();
+  telemetry.withSpan('work', attributes, (active: Span | null) => active?.isRecording());
+
   const interceptor = new TenantContextInterceptor(context, interceptorOptions);
   if (
     typeof interceptor.intercept !== 'function' ||

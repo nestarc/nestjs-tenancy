@@ -6,6 +6,13 @@ directory, installs only the committed public-registry lock with strict peer
 resolution, generates the Prisma 7 client, and runs the complete API key →
 tenancy → RBAC → PostgreSQL RLS/outbox → jobs → webhook flow.
 
+The [optional integrations workflow](../../../.github/workflows/integrations.yml)
+runs manually and weekly. Its NestJS 11 job verifies the published
+`@nestarc/tenancy@0.16.1` baseline independently of the audit lifecycle
+candidate job. Neither job gates standalone releases. Run
+`npm run test:integrations` at the repository root for runner type checks,
+lint and unit tests without Docker.
+
 The fixture is intentionally separate from the legacy NestJS 10.4.20 / Prisma
 6.19.3 baseline. It accepts no candidate tarball or sibling source override.
 Every direct dependency is exact. Before code generation or semantic tests,

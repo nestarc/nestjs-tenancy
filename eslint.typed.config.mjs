@@ -1,19 +1,6 @@
 import tseslint from 'typescript-eslint';
 
-export default tseslint.config(
-  {
-    ignores: [
-      'dist/',
-      'coverage/',
-      'test/e2e/generated/',
-      'test/e2e/generated-v6-native/',
-      'test/compat/fixture/',
-      'test/ecosystem/fixture/',
-      'test/ecosystem/modern-fixture/',
-      'test/package-consumer/fixture/',
-      'node_modules/',
-    ],
-  },
+export const typedRules = tseslint.config(
   {
     files: ['src/**/*.ts', 'test/**/*.ts'],
     languageOptions: {
@@ -43,3 +30,19 @@ export default tseslint.config(
     },
   },
 );
+
+export default [
+  ...typedRules,
+  {
+    ignores: [
+      'dist/',
+      'coverage/',
+      'test/e2e/generated/',
+      'test/e2e/generated-v6-native/',
+      'test/compat/fixture/',
+      'test/ecosystem/',
+      'test/package-consumer/fixture/',
+      'node_modules/',
+    ],
+  },
+];

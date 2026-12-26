@@ -7,6 +7,7 @@ const { execFileSync, spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const ts = require('typescript');
 
 const FIXTURE_DIRECTORY = path.join('test', 'package-consumer', 'fixture');
 const INSTALL_ARGS = [
@@ -19,7 +20,6 @@ const INSTALL_ARGS = [
 const COMMON_DEPENDENCIES = {
   '@nestjs/common': '11.2.1',
   '@nestjs/core': '11.2.1',
-  '@opentelemetry/api': '1.9.1',
   '@prisma/client': '7.10.1',
   'reflect-metadata': '0.2.2',
   rxjs: '7.8.2',
@@ -35,20 +35,19 @@ const PACKAGE_CONSUMER_PROFILES = [
     fixture: 'public-shape.ts',
     dependencies: {
       ...COMMON_DEPENDENCIES,
+      '@opentelemetry/api': '1.9.1',
       '@nestjs/cache-manager': '3.1.3',
       'cache-manager': '7.2.8',
       cacheable: '2.5.0',
       keyv: '5.6.0',
     },
-    verifyBin: true,
-    verifyCachePeersAbsent: false,
+    verifyOptionalPeersAbsent: false,
   },
   {
     id: 'root-without-cache',
     fixture: 'root-without-cache.ts',
     dependencies: { ...COMMON_DEPENDENCIES },
-    verifyBin: false,
-    verifyCachePeersAbsent: true,
+    verifyOptionalPeersAbsent: true,
   },
 ];
 
@@ -123,6 +122,7 @@ function strictInstallEnvironment(temporaryDirectory) {
     npm_config_cache: path.join(temporaryDirectory, 'npm-cache'),
     npm_config_force: 'false',
     npm_config_legacy_peer_deps: 'false',
+    npm_config_package_lock: 'true',
   };
 }
 
@@ -151,6 +151,41 @@ function assertExportTarget(packageDirectory, exportsMap, subpath) {
   assertFile(packageDirectory, target.default, `${subpath} runtime`);
 }
 
+function assertNoSibling(specifier, source) {
+  const name = specifier.match(/^(?:npm:)?(@nestarc\/[\w.-]+)/)?.[1];
+  if (name && name !== '@nestarc/tenancy') {
+    throw new Error(`Unexpected Nestarc dependency in ${source}: ${name}`);
+  }
+}
+
+// Include nested dependencies and optional peers omitted from the install.
+function assertStandaloneDependencies(manifest, lock) {
+  for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies', 'devDependencies']) {
+    for (const [name, range] of Object.entries(manifest[field] ?? {})) {
+      assertNoSibling(name, field);
+      assertNoSibling(range, field);
+    }
+  }
+  for (const [location, entry] of Object.entries(lock.packages)) {
+    if (!location) continue; // The private consumer fixture itself.
+    assertNoSibling(location.split('node_modules/').at(-1), location);
+    if (entry.name) assertNoSibling(entry.name, location);
+  }
+}
+
+function assertStandaloneBuild(packageDirectory) {
+  const dist = path.join(packageDirectory, 'dist');
+  for (const file of fs.readdirSync(dist, { recursive: true })) {
+    if (!/\.(?:js|d\.ts)$/.test(file)) continue;
+    const source = fs.readFileSync(path.join(dist, file), 'utf8');
+    // Inspect imports and require() calls, not comments or CLI help text.
+    const imports = ts.preProcessFile(source, true, true);
+    for (const ref of [...imports.importedFiles, ...imports.typeReferenceDirectives]) {
+      assertNoSibling(ref.fileName, file);
+    }
+  }
+}
+
 function assertInstalledPackageShape(consumerDirectory) {
   const manifestPath = packageManifestPath(
     consumerDirectory,
@@ -158,6 +193,9 @@ function assertInstalledPackageShape(consumerDirectory) {
   );
   const packageDirectory = path.dirname(manifestPath);
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const lock = JSON.parse(fs.readFileSync(path.join(consumerDirectory, 'package-lock.json'), 'utf8'));
+  assertStandaloneDependencies(manifest, lock);
+  assertStandaloneBuild(packageDirectory);
 
   if (normalizePackagePath(manifest.main) !== 'dist/index.js') {
     throw new Error(`Unexpected package main: ${String(manifest.main)}`);
@@ -186,8 +224,10 @@ function assertInstalledPackageShape(consumerDirectory) {
   return { binTarget, packageDirectory };
 }
 
-function assertCachePeersAbsent(consumerDirectory, packageDirectory) {
-  for (const packageName of ['@nestjs/cache-manager', 'cache-manager']) {
+function assertOptionalPeersAbsent(consumerDirectory, packageDirectory) {
+  for (const packageName of [
+    '@nestjs/cache-manager', 'cache-manager', '@nestjs/event-emitter', '@opentelemetry/api',
+  ]) {
     let resolvedFromTenancy = false;
     try {
       require.resolve(packageName, { paths: [packageDirectory] });
@@ -201,7 +241,7 @@ function assertCachePeersAbsent(consumerDirectory, packageDirectory) {
       resolvedFromTenancy
     ) {
       throw new Error(
-        `${packageName} must be absent from the root-without-cache consumer`,
+        `${packageName} must be absent from the minimal consumer`,
       );
     }
   }
@@ -305,17 +345,15 @@ function runProfile(
         '--test', path.join(workspaceDirectory, 'test', 'package-consumer', 'declaration-guidance.test.mjs'),
       ], { cwd: consumerDirectory });
     }
-    if (profile.verifyCachePeersAbsent) {
-      assertCachePeersAbsent(consumerDirectory, packageShape.packageDirectory);
+    if (profile.verifyOptionalPeersAbsent) {
+      assertOptionalPeersAbsent(consumerDirectory, packageShape.packageDirectory);
     }
 
     run('npm', ['run', 'typecheck'], { cwd: consumerDirectory });
     run('npm', ['run', 'build'], { cwd: consumerDirectory });
     run('npm', ['run', 'smoke'], { cwd: consumerDirectory });
 
-    if (profile.verifyBin) {
-      assertPackagedBin(consumerDirectory, packageShape);
-    }
+    assertPackagedBin(consumerDirectory, packageShape);
   } finally {
     fs.rmSync(consumerDirectory, { recursive: true, force: true });
   }
@@ -358,7 +396,9 @@ module.exports = {
   FIXTURE_DIRECTORY,
   INSTALL_ARGS,
   PACKAGE_CONSUMER_PROFILES,
-  assertCachePeersAbsent,
+  assertOptionalPeersAbsent,
+  assertStandaloneDependencies,
+  assertStandaloneBuild,
   assertInstalledPackageShape,
   assertPackagedBin,
   createConsumerManifest,

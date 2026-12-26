@@ -8,7 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const {
-  assertCachePeersAbsent,
+  assertOptionalPeersAbsent,
   assertInstalledPackageShape,
   assertPackagedBin,
 } = require('./test-package-consumer');
@@ -21,7 +21,6 @@ const INSTALL_ARGS = [
   '--no-fund',
 ];
 const COMMON_DEPENDENCIES = {
-  '@opentelemetry/api': '1.9.1',
   rxjs: '7.8.2',
 };
 const COMMON_DEV_DEPENDENCIES = {
@@ -41,6 +40,7 @@ const COMPATIBILITY_LANES = [
     optionalPeers: {
       '@nestjs/cache-manager': '2.0.0',
       '@nestjs/event-emitter': '2.0.0',
+      '@opentelemetry/api': '1.9.1',
       'cache-manager': '5.0.0',
     },
     supportingDependencies: {},
@@ -78,6 +78,7 @@ const COMPATIBILITY_LANES = [
     optionalPeers: {
       '@nestjs/cache-manager': '3.1.3',
       '@nestjs/event-emitter': '3.1.0',
+      '@opentelemetry/api': '1.9.1',
       'cache-manager': '7.2.8',
     },
     supportingDependencies: {
@@ -107,6 +108,7 @@ const COMPATIBILITY_LANES = [
     optionalPeers: {
       '@nestjs/cache-manager': '12.0.5',
       '@nestjs/event-emitter': '12.0.3',
+      '@opentelemetry/api': '1.9.1',
       'cache-manager': '7.2.8',
     },
     supportingDependencies: {
@@ -236,6 +238,7 @@ function strictInstallEnvironment(temporaryDirectory) {
     npm_config_cache: path.join(temporaryDirectory, 'npm-cache'),
     npm_config_force: 'false',
     npm_config_legacy_peer_deps: 'false',
+    npm_config_package_lock: 'true',
   };
 }
 
@@ -293,7 +296,7 @@ function runLane(workspaceDirectory, temporaryDirectory, tarballPath, lane, data
     const shape = assertInstalledPackageShape(consumerDirectory);
     assertPackagedBin(consumerDirectory, shape);
     if (lane.optionalPeerProfile === 'none') {
-      assertCachePeersAbsent(consumerDirectory, shape.packageDirectory);
+      assertOptionalPeersAbsent(consumerDirectory, shape.packageDirectory);
     }
     run('npm', ['ls', '--depth=0'], { cwd: consumerDirectory });
     if (databaseUrl) {

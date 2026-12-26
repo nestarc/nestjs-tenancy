@@ -118,6 +118,7 @@ export class TenancyModule implements NestModule {
         { provide: APP_GUARD, useClass: TenancyGuard },
       ],
       exports: [
+        TenancyContext,
         TenancyService,
         TenancyEventService,
         TenancyTelemetryService,

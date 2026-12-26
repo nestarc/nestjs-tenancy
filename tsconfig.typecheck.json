@@ -18,11 +18,13 @@
     "test/e2e/generated/**",
     "test/e2e/generated-v6-native/**",
 
+    // Optional integration runner tests and their isolated applications have
+    // their own projects, checked separately from the standalone release.
+    "test/ecosystem/**",
+
     // These are isolated packed-package consumers with independent dependency
     // graphs and tsconfig files. Their dedicated gates validate them after install.
     "test/compat/fixture/**",
-    "test/ecosystem/fixture/**",
-    "test/ecosystem/modern-fixture/**",
     "test/package-consumer/fixture/**"
   ]
 }

@@ -23,6 +23,7 @@ try {
   const tarball = process.argv[2] ? path.resolve(process.argv[2]) : packPackage(root, scratch);
   const dependencies = {
     ...COMMON_DEPENDENCIES,
+    '@opentelemetry/api': '1.9.1',
     '@nestarc/tenancy': 'file:' + tarball,
     '@nestarc/audit-log': '0.7.0',
     '@nestarc/soft-delete': '0.7.5',

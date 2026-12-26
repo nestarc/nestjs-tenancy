@@ -1,0 +1,111 @@
+name: Optional integrations
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  integration-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          check-latest: true
+          cache: npm
+
+      - run: npm ci
+      - run: npm run test:integrations
+
+  ecosystem-e2e:
+    name: Published Tenancy 0.16.1 (NestJS 10, Prisma 6)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16.15-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
+        env:
+          POSTGRES_USER: tenancy
+          POSTGRES_PASSWORD: tenancy
+          POSTGRES_DB: tenancy_test
+        ports:
+          - 5433:5432
+        options: --health-cmd "pg_isready -U tenancy" --health-interval 2s --health-timeout 5s --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          check-latest: true
+          cache: npm
+
+      - run: npm ci
+      - run: npm run test:e2e:ecosystem:published-only
+        env:
+          ECOSYSTEM_SKIP_DOCKER: '1'
+          DATABASE_URL: postgresql://tenancy:tenancy@127.0.0.1:5433/tenancy_test
+          APP_DATABASE_URL: postgresql://ecosystem_app:ecosystem_app@127.0.0.1:5433/tenancy_test
+
+  ecosystem-modern-e2e:
+    name: Published Tenancy 0.16.1 (NestJS 11, Prisma 7)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16.15-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
+        env:
+          POSTGRES_USER: tenancy
+          POSTGRES_PASSWORD: tenancy
+          POSTGRES_DB: tenancy_test
+        ports:
+          - 5433:5432
+        options: --health-cmd "pg_isready -U tenancy" --health-interval 2s --health-timeout 5s --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          check-latest: true
+          cache: npm
+
+      - run: npm ci
+      - run: npm run test:e2e:ecosystem:modern:published-only
+        env:
+          ECOSYSTEM_SKIP_DOCKER: '1'
+          DATABASE_URL: postgresql://tenancy:tenancy@127.0.0.1:5433/tenancy_test
+          APP_DATABASE_URL: postgresql://ecosystem_app:ecosystem_app@127.0.0.1:5433/tenancy_test
+
+  audit-lifecycle:
+    name: Tenancy candidate with audit-log and soft-delete
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          check-latest: true
+          cache: npm
+
+      - run: npm ci
+      - run: npm run test:e2e:audit-lifecycle

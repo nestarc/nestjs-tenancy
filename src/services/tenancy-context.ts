@@ -19,6 +19,10 @@ export function runInEmptyTenancyContext<T>(callback: () => T | Promise<T>): T |
   return storage.run({ tenantId: null, bypassed: false }, callback);
 }
 
+/**
+ * Inject in a worker after registering TenancyModule.forRoot() or forRootAsync().
+ * Authorize the tenant in the host application before calling run() on each attempt.
+ */
 @Injectable()
 export class TenancyContext {
   static getCurrentTenantId(): string | null {

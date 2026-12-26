@@ -58,6 +58,7 @@
     "test:compat:postgres": "npm run build && node scripts/test-peer-compat.js --lane nest12-prisma7 --postgres",
     "test:package": "npm run build && node scripts/test-package-consumer.js",
     "test:e2e": "node scripts/test-e2e.js",
+    "test:integrations": "tsc -p test/ecosystem/tsconfig.json && eslint --config test/ecosystem/eslint.config.mjs \"test/ecosystem/*.spec.ts\" && jest --config test/ecosystem/jest.config.ts --runInBand",
     "test:e2e:ecosystem": "npm run test:e2e:ecosystem:published-only",
     "test:e2e:ecosystem:published-only": "node scripts/test-ecosystem-e2e.js --mode published-only",
     "test:e2e:ecosystem:local-artifact": "node scripts/test-ecosystem-e2e.js --mode local-artifact",

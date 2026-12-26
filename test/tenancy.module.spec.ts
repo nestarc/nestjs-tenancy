@@ -1,16 +1,66 @@
-import { Module, RequestMethod } from '@nestjs/common';
+import { Injectable, Module, RequestMethod } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import {
   getTenancyAllRoutesPath,
   TenancyModule,
 } from '../src/tenancy.module';
+import { TenancyContext } from '../src/services/tenancy-context';
 import { TenancyService } from '../src/services/tenancy.service';
 import { TenancyEventService } from '../src/events/tenancy-event.service';
 import { TenancyModuleOptionsFactory } from '../src/interfaces/tenancy-module-options.interface';
 import { TENANCY_MODULE_OPTIONS } from '../src/tenancy.constants';
 import { TenantContextDiagnostics } from '../src/diagnostics/tenant-context-diagnostics';
 
+@Injectable()
+class TenantWorker {
+  constructor(
+    readonly context: TenancyContext,
+    readonly service: TenancyService,
+  ) {}
+
+  run(tenantId: string, work = () => Promise.resolve()) {
+    return this.context.run(tenantId, async () => {
+      await work();
+      return this.service.getCurrentTenantOrThrow();
+    });
+  }
+}
+
+@Module({ providers: [TenantWorker] })
+class WorkerModule {}
+
 describe('TenancyModule', () => {
+  it.each([
+    ['forRoot', TenancyModule.forRoot({ tenantExtractor: 'x-tenant-id' })],
+    ['forRootAsync', TenancyModule.forRootAsync({
+      useFactory: async () => ({ tenantExtractor: 'x-tenant-id' }),
+    })],
+  ] as const)('%s injects the global context into an independent worker module', async (_, registration) => {
+    const app = await Test.createTestingModule({
+      imports: [registration, WorkerModule],
+    }).compile();
+
+    try {
+      await app.init();
+      const worker = app.get(TenantWorker);
+      expect(worker.context).toBe(app.get(TenancyContext));
+      expect(worker.service).toBe(app.get(TenancyService));
+      await expect(Promise.all([worker.run('A'), worker.run('B')])).resolves.toEqual(['A', 'B']);
+      expect(worker.service.getCurrentTenant()).toBeNull();
+
+      const failure = new Error('Worker failed');
+      await expect(worker.run('A', async () => {
+        await Promise.resolve();
+        expect(worker.service.getCurrentTenantOrThrow()).toBe('A');
+        throw failure;
+      })).rejects.toBe(failure);
+      expect(worker.context.getTenantId()).toBeNull();
+      expect(worker.service.isTenantBypassed()).toBe(false);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('should choose the legacy wildcard route path for NestJS 10', () => {
     expect(getTenancyAllRoutesPath(10)).toBe('*');
   });

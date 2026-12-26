@@ -1,5 +1,16 @@
 import fs from 'fs';
 import path from 'path';
+import {
+  expectRequiredJob,
+  readJobBlock,
+  readJobIds,
+  readJobMap,
+  readNeeds,
+  readRunCommands,
+  readSteps,
+  readTimeout,
+  readTopLevelBlock,
+} from './__helpers__/workflows';
 
 const releaseWorkflowPath = path.join(
   process.cwd(),
@@ -16,72 +27,16 @@ const ciWorkflowPath = path.join(
 const packageManifestPath = path.join(process.cwd(), 'package.json');
 const packageLockPath = path.join(process.cwd(), 'package-lock.json');
 
-// Captured from the M08B graph at 1c6fb98e170a999bc775fb40f970496b8066b35c.
-const PRE_REFACTOR_GRAPH = {
-  validationJobs: [
-    'test',
-    'compat',
-    'package-smoke',
-    'e2e',
-    'pgbouncer-e2e',
-    'redis-e2e',
-    'ecosystem-e2e',
-  ],
-  releaseJobs: [
-    'test',
-    'compat',
-    'package-smoke',
-    'e2e',
-    'pgbouncer-e2e',
-    'redis-e2e',
-    'ecosystem-e2e',
-    'publish',
-  ],
-  publishNeeds: [
-    'test',
-    'compat',
-    'package-smoke',
-    'e2e',
-    'pgbouncer-e2e',
-    'redis-e2e',
-    'ecosystem-e2e',
-  ],
-  matrixCardinality: {
-    test: 3,
-    compat: 4,
-    'package-smoke': 1,
-    e2e: 1,
-    'pgbouncer-e2e': 2,
-    'redis-e2e': 1,
-    'ecosystem-e2e': 1,
-  },
-} as const;
-
-const REQUIRED_VALIDATION_JOBS = [
-  ...PRE_REFACTOR_GRAPH.validationJobs.slice(0, 3),
-  'documentation',
-  ...PRE_REFACTOR_GRAPH.validationJobs.slice(3),
-  'ecosystem-modern-e2e',
-] as const;
-const REQUIRED_RELEASE_JOBS = [
-  ...PRE_REFACTOR_GRAPH.releaseJobs.slice(0, 3),
-  'documentation',
-  ...PRE_REFACTOR_GRAPH.releaseJobs.slice(3, -1),
-  'ecosystem-modern-e2e',
-  'publish',
-] as const;
-const REQUIRED_PUBLISH_NEEDS = [
-  ...PRE_REFACTOR_GRAPH.publishNeeds.slice(0, 3),
-  'documentation',
-  ...PRE_REFACTOR_GRAPH.publishNeeds.slice(3),
-  'ecosystem-modern-e2e',
-] as const;
 const REQUIRED_MATRIX_CARDINALITY = {
-  ...PRE_REFACTOR_GRAPH.matrixCardinality,
+  test: 3,
   compat: 6,
+  'package-smoke': 1,
   documentation: 1,
-  'ecosystem-modern-e2e': 1,
+  e2e: 1,
+  'pgbouncer-e2e': 2,
+  'redis-e2e': 1,
 } as const;
+const REQUIRED_VALIDATION_JOBS = Object.keys(REQUIRED_MATRIX_CARDINALITY);
 
 const JOB_TIMEOUTS = {
   test: 15,
@@ -91,8 +46,6 @@ const JOB_TIMEOUTS = {
   e2e: 15,
   'pgbouncer-e2e': 20,
   'redis-e2e': 10,
-  'ecosystem-e2e': 20,
-  'ecosystem-modern-e2e': 20,
 } as const;
 
 const GATE_RUN_COMMANDS = {
@@ -128,15 +81,6 @@ const GATE_RUN_COMMANDS = {
     'npm ci',
     'npx jest --config test/e2e/redis/jest.redis.config.ts --runInBand',
   ],
-  'ecosystem-e2e': [
-    'npm ci',
-    'npm run test:e2e:ecosystem:published-only',
-  ],
-  'ecosystem-modern-e2e': [
-    'npm ci',
-    'npm run test:e2e:ecosystem:modern:published-only',
-    'npm run test:e2e:audit-lifecycle',
-  ],
 } as const;
 
 const GATE_ACTIONS = {
@@ -151,132 +95,10 @@ const GATE_ACTIONS = {
   e2e: ['actions/checkout@v6', 'actions/setup-node@v6'],
   'pgbouncer-e2e': ['actions/checkout@v6', 'actions/setup-node@v6'],
   'redis-e2e': ['actions/checkout@v6', 'actions/setup-node@v6'],
-  'ecosystem-e2e': ['actions/checkout@v6', 'actions/setup-node@v6'],
-  'ecosystem-modern-e2e': [
-    'actions/checkout@v6',
-    'actions/setup-node@v6',
-  ],
 } as const;
 
 const POSTGRES_IMAGE =
   'postgres:16.15-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685';
-
-function readTopLevelBlock(workflow: string, key: string): string {
-  const lines = workflow.split('\n');
-  const start = lines.findIndex((line) => line === `${key}:`);
-
-  if (start === -1) {
-    throw new Error(`Missing workflow block: ${key}`);
-  }
-
-  const nextBlock = lines.findIndex(
-    (line, index) => index > start && /^[a-z][a-z-]*:$/.test(line),
-  );
-
-  return lines.slice(start, nextBlock === -1 ? undefined : nextBlock).join('\n');
-}
-
-function readJobBlock(workflow: string, jobId: string): string {
-  const lines = workflow.split('\n');
-  const start = lines.findIndex((line) => line === `  ${jobId}:`);
-
-  if (start === -1) {
-    throw new Error(`Missing workflow job: ${jobId}`);
-  }
-
-  const nextJob = lines.findIndex(
-    (line, index) => index > start && /^ {2}[a-z0-9-]+:$/.test(line),
-  );
-
-  return lines.slice(start, nextJob === -1 ? undefined : nextJob).join('\n');
-}
-
-function readJobIds(workflow: string): string[] {
-  return readTopLevelBlock(workflow, 'jobs')
-    .split('\n')
-    .flatMap((line) => line.match(/^ {2}([a-z0-9-]+):$/)?.[1] ?? []);
-}
-
-function readNeeds(block: string): string[] {
-  const inline = block.match(/^ {4}needs\s*:\s*\[([^\]]*)\]$/m);
-  if (inline) {
-    return inline[1]
-      .split(',')
-      .map((value) => value.trim())
-      .filter(Boolean);
-  }
-
-  const scalar = block.match(/^ {4}needs\s*:\s*([a-z0-9-]+)$/m);
-  if (scalar) return [scalar[1]];
-  if (/^ {4}needs\s*:/m.test(block)) {
-    throw new Error('Unsupported needs declaration');
-  }
-  return [];
-}
-
-function readTimeout(block: string): number | null {
-  const match = block.match(/^ {4}timeout-minutes: (\d+)$/m);
-  return match ? Number(match[1]) : null;
-}
-
-interface WorkflowStep {
-  block: string;
-  continueOnError: string | null;
-  if: string | null;
-  run: string | null;
-  uses: string | null;
-}
-
-function readSteps(block: string): WorkflowStep[] {
-  const lines = block.split('\n');
-  const stepsStart = lines.findIndex((line) => /^ {4}steps\s*:$/.test(line));
-  if (stepsStart === -1) return [];
-
-  const stepBlocks: string[][] = [];
-  for (const line of lines.slice(stepsStart + 1)) {
-    if (/^ {6}-\s+/.test(line)) stepBlocks.push([line]);
-    else if (stepBlocks.length > 0) stepBlocks.at(-1)?.push(line);
-  }
-
-  return stepBlocks.map((stepLines) => {
-    const readScalar = (key: string): string | null => {
-      const pattern = new RegExp(
-        `^(?: {6}-\\s+| {8})${key}\\s*:\\s*(.+)$`,
-      );
-      return stepLines.map((line) => line.match(pattern)?.[1]).find(Boolean) ?? null;
-    };
-
-    return {
-      block: stepLines.join('\n'),
-      continueOnError: readScalar('continue-on-error'),
-      if: readScalar('if'),
-      run: readScalar('run'),
-      uses: readScalar('uses'),
-    };
-  });
-}
-
-function readRunCommands(block: string): string[] {
-  return readSteps(block).flatMap((step) => step.run ?? []);
-}
-
-function readJobMap(block: string, key: string): Record<string, string> {
-  const lines = block.split('\n');
-  const start = lines.findIndex((line) => line === `    ${key}:`);
-  if (start === -1) throw new Error(`Missing job map: ${key}`);
-
-  return Object.fromEntries(
-    lines.slice(start + 1).flatMap((line) => {
-      const entry = line.match(/^ {6}([a-z-]+)\s*:\s*(.+)$/);
-      return entry ? [[entry[1], entry[2]]] : [];
-    }),
-  );
-}
-
-function expectRequiredJob(block: string): void {
-  expect(block).not.toMatch(/^ {4}if\s*:/m);
-  expect(block).not.toMatch(/^ {4}continue-on-error\s*:/m);
-}
 
 describe('shared validation workflow', () => {
   const ciWorkflow = fs.readFileSync(ciWorkflowPath, 'utf8');
@@ -313,7 +135,7 @@ describe('shared validation workflow', () => {
     expect(satisfies(selected, range)).toBe(true);
   });
 
-  it('keeps the earlier validation inventory and requires ecosystem and documentation gates', () => {
+  it('requires the standalone source, consumer, documentation and database checks', () => {
     expect(readJobIds(ciWorkflow)).toEqual([...REQUIRED_VALIDATION_JOBS]);
 
     const sourceGates = readJobBlock(ciWorkflow, 'test');
@@ -359,8 +181,6 @@ describe('shared validation workflow', () => {
       e2e: 1,
       'pgbouncer-e2e': prismaVersions.length,
       'redis-e2e': 1,
-      'ecosystem-e2e': 1,
-      'ecosystem-modern-e2e': 1,
     };
 
     expect(sourceVersions).toEqual(['22.23.4', '22', '24']);
@@ -387,7 +207,7 @@ describe('shared validation workflow', () => {
     expect(prismaVersions).toEqual(['6.19.3', '7.10.1']);
     expect(actualCardinality).toEqual(REQUIRED_MATRIX_CARDINALITY);
     expect(Object.values(actualCardinality).reduce((a, b) => a + b, 0)).toBe(
-      17,
+      15,
     );
     expect(sourceGates).not.toMatch(/^ {8}exclude:/m);
     expect(compat).not.toMatch(/^ {8}(include|exclude):/m);
@@ -427,32 +247,6 @@ describe('shared validation workflow', () => {
     }
   });
 
-  it('uses explicit legacy and modern published-only ecosystem baselines', () => {
-    const ecosystem = readJobBlock(ciWorkflow, 'ecosystem-e2e');
-    const modernEcosystem = readJobBlock(
-      ciWorkflow,
-      'ecosystem-modern-e2e',
-    );
-
-    expect(readRunCommands(ecosystem)).toContain(
-      'npm run test:e2e:ecosystem:published-only',
-    );
-    expect(packageManifest.scripts['test:e2e:ecosystem:published-only']).toBe(
-      'node scripts/test-ecosystem-e2e.js --mode published-only',
-    );
-    expect(packageManifest.scripts['test:e2e:ecosystem']).toBe(
-      'npm run test:e2e:ecosystem:published-only',
-    );
-    expect(readRunCommands(modernEcosystem)).toContain(
-      'npm run test:e2e:ecosystem:modern:published-only',
-    );
-    expect(
-      packageManifest.scripts[
-        'test:e2e:ecosystem:modern:published-only'
-      ],
-    ).toBe('node scripts/test-modern-ecosystem-e2e.js');
-  });
-
   it('cancels only superseded pull request runs', () => {
     const concurrency = readTopLevelBlock(ciWorkflow, 'concurrency');
 
@@ -483,16 +277,12 @@ describe('shared validation workflow', () => {
     });
   });
 
-  it('uses one immutable PostgreSQL image across database gates', () => {
+  it('pins the PostgreSQL service in the standalone database job', () => {
     const postgresImages = [
       ...ciWorkflow.matchAll(/^ {8}image: (postgres:.+)$/gm),
     ].map((match) => match[1]);
 
-    expect(postgresImages).toEqual([
-      POSTGRES_IMAGE,
-      POSTGRES_IMAGE,
-      POSTGRES_IMAGE,
-    ]);
+    expect(postgresImages).toEqual([POSTGRES_IMAGE]);
   });
 
   it('keeps every validation gate command required and exact', () => {
@@ -540,14 +330,15 @@ describe('shared validation workflow', () => {
     const releaseJobIds = readJobIds(releaseWorkflow);
     const validation = readJobBlock(releaseWorkflow, 'validation');
     const publish = readJobBlock(releaseWorkflow, 'publish');
+    const calledJobs = readJobIds(ciWorkflow);
     const expandedReleaseJobs = releaseJobIds.flatMap((jobId) =>
       jobId === 'validation'
-        ? [...REQUIRED_VALIDATION_JOBS]
+        ? calledJobs
         : [jobId],
     );
     const expandedPublishNeeds = readNeeds(publish).flatMap((jobId) =>
       jobId === 'validation'
-        ? [...REQUIRED_VALIDATION_JOBS]
+        ? calledJobs
         : [jobId],
     );
 
@@ -560,8 +351,27 @@ describe('shared validation workflow', () => {
     expect(readNeeds(publish)).toEqual(['validation']);
     expectRequiredJob(publish);
     expect(readTimeout(publish)).toBe(15);
-    expect(expandedReleaseJobs).toEqual(REQUIRED_RELEASE_JOBS);
-    expect(expandedPublishNeeds).toEqual(REQUIRED_PUBLISH_NEEDS);
+    expect(expandedReleaseJobs).toEqual([...REQUIRED_VALIDATION_JOBS, 'publish']);
+    expect(expandedPublishNeeds).toEqual(REQUIRED_VALIDATION_JOBS);
+  });
+
+  it('requires every core result and ignores unrelated failed, skipped or cancelled runs', () => {
+    // The checks above forbid job conditions and continue-on-error. Simulate
+    // the default success dependency using the graph from the actual files.
+    const publish = readJobBlock(releaseWorkflow, 'publish');
+    const needs = readNeeds(publish).flatMap((job) =>
+      job === 'validation' ? readJobIds(ciWorkflow) : [job],
+    );
+    const canPublish = (results: Record<string, string | undefined>) =>
+      needs.every((job) => results[job] === 'success');
+    const passing = Object.fromEntries(REQUIRED_VALIDATION_JOBS.map((job) => [job, 'success']));
+    expect(canPublish(passing)).toBe(true);
+    for (const result of [undefined, 'failure', 'skipped', 'cancelled', 'in_progress']) {
+      expect(canPublish({ ...passing, unrelated: result })).toBe(true);
+      for (const job of REQUIRED_VALIDATION_JOBS) {
+        expect(canPublish({ ...passing, [job]: result })).toBe(false);
+      }
+    }
   });
 
   it('verifies release provenance before npm publish', () => {

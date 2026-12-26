@@ -1,7 +1,7 @@
 import eslint from '@eslint/js';
 import tseslint from 'typescript-eslint';
 
-export default tseslint.config(
+export const lintRules = tseslint.config(
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
   {
@@ -13,15 +13,18 @@ export default tseslint.config(
       '@typescript-eslint/no-unsafe-function-type': 'off',
     },
   },
+);
+
+export default [
+  ...lintRules,
   {
     ignores: [
       'dist/',
       'coverage/',
       'test/e2e/generated/',
       'test/e2e/generated-v6-native/',
-      'test/ecosystem/fixture/',
-      'test/ecosystem/modern-fixture/',
+      'test/ecosystem/',
       'node_modules/',
     ],
   },
-);
+];

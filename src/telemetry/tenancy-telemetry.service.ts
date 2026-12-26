@@ -1,9 +1,8 @@
 import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
+import type { Attributes, Span } from './span';
 import type {
-  Attributes,
   ContextAPI,
   Counter,
-  Span,
   TraceAPI,
   Tracer,
 } from '@opentelemetry/api';
@@ -21,8 +20,9 @@ import { TENANCY_MODULE_OPTIONS } from '../tenancy.constants';
  * as a span attribute to the current active span. Optionally creates
  * custom spans for tenant lifecycle events.
  *
- * If `@opentelemetry/api` is not installed, all methods are silently no-ops.
- * Follows the same graceful degradation pattern as `TenancyEventService`.
+ * Without `@opentelemetry/api`, span creation returns null and telemetry
+ * recording is skipped. Callback helpers still run the application callback
+ * with a null span and preserve its result or error.
  */
 @Injectable()
 export class TenancyTelemetryService implements OnModuleInit {

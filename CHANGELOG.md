@@ -6,6 +6,17 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Standalone installation and background workers
+
+- Compile the root and testing entry points with `skipLibCheck: false` without
+  installing OpenTelemetry, cache or event peers. Libraries can emit declarations
+  using the type-only exports `TenancySpan`, `TenancySpanAttributes`,
+  `TenancySpanContext` and `TenancyTraceState`.
+- Export the existing `TenancyContext` provider from both `TenancyModule.forRoot()`
+  and `forRootAsync()` for injection alongside `TenancyService` in other modules.
+- Run cross-package integration checks separately from the required CI and
+  release checks. The standalone package, worker and database checks remain required.
+
 ## [0.16.7] - 2026-12-18
 
 ### NestJS compatibility and worker isolation

@@ -1,5 +1,12 @@
 import 'reflect-metadata';
-import type { ExecutionContext, MiddlewareConsumer } from '@nestjs/common';
+import assert from 'node:assert/strict';
+import {
+  Injectable,
+  Module,
+  type DynamicModule,
+  type ExecutionContext,
+  type MiddlewareConsumer,
+} from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { Prisma } from '@prisma/client/extension';
 import {
@@ -113,27 +120,45 @@ function acceptPrismaExtension(
   return extension;
 }
 
-async function main(): Promise<void> {
-  const nestMajor = Number(process.env.TENANCY_COMPAT_NEST_MAJOR);
-  if (![10, 11, 12].includes(nestMajor)) {
-    throw new Error('TENANCY_COMPAT_NEST_MAJOR must be 10, 11 or 12');
-  }
-  verifyNestMiddlewarePath(nestMajor);
+@Injectable()
+class TenantWorker {
+  constructor(
+    readonly context: TenancyContext,
+    readonly service: TenancyService,
+  ) {}
 
+  run(tenantId: string, work = () => Promise.resolve()) {
+    return this.context.run(tenantId, async () => {
+      await work();
+      return this.service.getCurrentTenantOrThrow();
+    });
+  }
+}
+
+@Module({ providers: [TenantWorker] })
+class WorkerModule {}
+
+async function verifyConsumer(registration: DynamicModule): Promise<void> {
   const optionalRuntime = loadOptionalRuntime();
   const moduleRef = await Test.createTestingModule({
-    imports: [
-      ...optionalRuntime.imports,
-      TenancyModule.forRoot({
-        tenantExtractor: 'x-tenant-id',
-        dbSettingKey: 'compat.current_tenant',
-      }),
-    ],
+    imports: [...optionalRuntime.imports, registration, WorkerModule],
     providers: [...optionalRuntime.providers],
   }).compile();
 
-  await moduleRef.init();
   try {
+    await moduleRef.init();
+    const worker = moduleRef.get(TenantWorker);
+    const { context, service } = worker;
+    assert.deepEqual(await Promise.all([worker.run('A'), worker.run('B')]), ['A', 'B']);
+    assert.equal(service.getCurrentTenant(), null);
+    await assert.rejects(worker.run('A', async () => {
+      await Promise.resolve();
+      assert.equal(service.getCurrentTenantOrThrow(), 'A');
+      throw new Error('Worker failed');
+    }), /Worker failed/);
+    assert.equal(context.getTenantId(), null);
+    assert.equal(service.isTenantBypassed(), false);
+
     if (optionalRuntime.cacheToken) {
       moduleRef.get(optionalRuntime.cacheToken as never, { strict: false });
     }
@@ -172,8 +197,6 @@ async function main(): Promise<void> {
       if (!received) throw new Error('Optional event emitter did not receive the event');
     }
 
-    const context = moduleRef.get(TenancyContext);
-    const service = moduleRef.get(TenancyService);
     const testTenant = await withTenant('test-tenant', () => service.getCurrentTenantOrThrow());
     if (testTenant !== 'test-tenant' || context.getTenantId() !== null) {
       throw new Error('Testing subpath did not isolate the tenant context');
@@ -232,6 +255,21 @@ async function main(): Promise<void> {
   } finally {
     await moduleRef.close();
   }
+}
+
+async function main(): Promise<void> {
+  const nestMajor = Number(process.env.TENANCY_COMPAT_NEST_MAJOR);
+  if (![10, 11, 12].includes(nestMajor)) {
+    throw new Error('TENANCY_COMPAT_NEST_MAJOR must be 10, 11 or 12');
+  }
+  verifyNestMiddlewarePath(nestMajor);
+
+  const options = {
+    tenantExtractor: 'x-tenant-id',
+    dbSettingKey: 'compat.current_tenant',
+  };
+  await verifyConsumer(TenancyModule.forRoot(options));
+  await verifyConsumer(TenancyModule.forRootAsync({ useFactory: async () => options }));
 
   console.log(
     `peer compatibility smoke passed for Nest ${nestMajor} with ` +

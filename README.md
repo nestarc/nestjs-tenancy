@@ -90,6 +90,14 @@ The first command checks documentation links, types, and HTTP contracts; the sec
 
 ## Add to an existing app
 
+Tenancy works with your existing authentication and authorization code.
+No other Nestarc package is required. Cache, events and OpenTelemetry are optional.
+The root and `/testing` entry points work without cache packages. Install the
+cache peers when using `@nestarc/tenancy/cache`.
+Published 0.16.7 still references OpenTelemetry in its declarations. If your
+project checks library declarations, keep `@opentelemetry/api@1.9.1` installed
+on that release. The current source removes this requirement.
+
 Using HttpOnly sessions? Follow the [session cookie example](https://nestarc.dev/packages/tenancy/extractors#session-cookie-and-tenant-selection) to verify membership before resolving the tenant.
 
 If your NestJS app already uses a supported Prisma 6 or 7 client with PostgreSQL, add tenancy and check the versions resolved in your app:
@@ -122,6 +130,10 @@ npm install pg dotenv
    If you configured a custom setting key, pass the same `--db-setting-key` to `check` and `doctor`. For a custom tenant column, also pass `--tenant-column` to `doctor`. [CLI guide](https://nestarc.dev/packages/tenancy/cli)
 
 ### Tenant-scoping an audit transaction
+
+This example is optional. You can also pass `tenancyTransactionCallback()`
+directly to `$transaction` on the raw Prisma client without installing an
+audit package.
 
 Pass `tenancyTransactionCallback()` directly to
 `withAuditTransaction()` when `@nestarc/audit-log` owns the transaction. Build
@@ -183,6 +195,12 @@ Run `npm run test:e2e:audit-lifecycle` with Docker to exercise the packaged
 candidate with `audit-log@0.7.0` and `soft-delete@0.7.5` against PostgreSQL.
 
 ### Tenant-scoping a background task
+
+In the current source, `TenancyModule.forRoot()` and `forRootAsync()` both
+export `TenancyContext`. Register the module once and inject `TenancyContext`
+and `TenancyService` into a worker in any module. This module export is
+unreleased. Version 0.16.7 exports the class from the package but does not
+make its provider available to other modules.
 
 Have the host recheck the principal's membership and permission for the task
 before each attempt. Establish the authorized tenant with `context.run(tenantId, callback)`
@@ -333,7 +351,12 @@ type imports. The package keeps its existing CommonJS entry points.
 
 `npm run test:compat` installs the local tarball with strict peer resolution,
 checks declarations with TypeScript 5.9.3 and `skipLibCheck: false`, and exercises
-Nest initialization, tenant context, the CLI and the installed optional integrations.
+worker injection with both module registration methods, concurrent tenant
+contexts, cleanup after errors, the CLI and installed optional integrations.
+Rows marked **Omitted** also omit OpenTelemetry. The other three install
+`@opentelemetry/api@1.9.1`. Run `npm run test:package` to check the minimal
+installation, emitted consumer declarations and compatibility with the
+OpenTelemetry span type.
 
 | NestJS | Prisma client | TypeScript mode | Cache and event packages |
 | --- | --- | --- | --- |

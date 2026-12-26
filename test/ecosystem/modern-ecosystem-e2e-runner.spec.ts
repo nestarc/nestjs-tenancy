@@ -36,7 +36,7 @@ const {
   canonicalPackageNames,
   validateInstalledGraph,
   validateLockfileProvenance,
-} = require('../ecosystem/modern-fixture/scripts/verify-packages.cjs');
+} = require('./modern-fixture/scripts/verify-packages.cjs');
 
 const EXPECTED_MODERN_VERSIONS = {
   '@nestarc/tenancy': '0.16.1',
@@ -793,7 +793,7 @@ describe('modern published-only ecosystem E2E runner', () => {
       'eslint.typed.config.mjs',
     ]) {
       expect(fs.readFileSync(path.join(process.cwd(), configPath), 'utf8')).toContain(
-        'test/ecosystem/modern-fixture',
+        'test/ecosystem/',
       );
     }
   });

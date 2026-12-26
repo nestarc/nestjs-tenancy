@@ -6,8 +6,13 @@ files or searches for sibling repositories.
 
 ## Explicit artifact modes
 
-The default command and the hosted CI/release job use the fully published
-tuple:
+The [optional integrations workflow](../../../.github/workflows/integrations.yml)
+runs manually and weekly. Its NestJS 10 job and the default local command use
+the published `@nestarc/tenancy@0.16.1` baseline. This job does not gate
+standalone releases. Run `npm run test:integrations` at the repository root
+for runner type checks, lint and unit tests without Docker.
+
+Run the PostgreSQL test with Docker from the repository root.
 
 ```bash
 npm run test:e2e:ecosystem
@@ -16,9 +21,8 @@ npm run test:e2e:ecosystem:published-only
 ```
 
 `published-only` installs all six exact `@nestarc/*` versions from the public
-npm registry using the committed `package-lock.json`. It does not pack the
-current tenancy checkout. This baseline proves the published tuple; it is not a
-substitute for testing an unpublished tenancy candidate.
+npm registry using the committed `package-lock.json`. It tests only those
+published versions.
 
 To test an unpublished candidate, create its exact tarball from a fresh clean
 checkout or worktree so ignored `dist/` cannot contain stale output. Review the
@@ -54,11 +58,10 @@ there is no `NESTARC_ECOSYSTEM_SOURCE_ROOT` fallback.
   structured provenance record per package.
 
 The hosted lane runs on Node 22. The fixture dependency graph remains fixed to
-NestJS 10.4.20 and Prisma 6.19.3, the current intersection of tenancy, API Keys,
-RBAC, Outbox, Jobs, and Webhook; supported local Node 24 runs are also valid.
+NestJS 10.4.20 and Prisma 6.19.3. Supported local Node 24 runs are also valid.
 The flow covers API key → tenancy → RBAC → Prisma/RLS + Outbox → Jobs → Webhook
-HTTP. The audit-log/soft-delete mega fixture remains owned by the audit-log
-repository and is intentionally not duplicated here.
+HTTP. The separate optional `audit-lifecycle` job checks the local package
+with audit-log and soft-delete.
 
 The current fixture applies a focused `body-parser: 1.20.9` override for
 CVE-2026-111181. Its direct NestJS, Prisma, and Nestarc versions and published

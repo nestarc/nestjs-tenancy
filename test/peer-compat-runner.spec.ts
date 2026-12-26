@@ -41,12 +41,14 @@ describe('packed consumer peer compatibility runner', () => {
     expect(minimum.optionalPeers).toEqual({
       '@nestjs/cache-manager': '2.0.0',
       '@nestjs/event-emitter': '2.0.0',
+      '@opentelemetry/api': '1.9.1',
       'cache-manager': '5.0.0',
     });
     expect(minimum.reflectMetadataVersion).toBe('0.1.13');
     expect(current.optionalPeers).toEqual({
       '@nestjs/cache-manager': '3.1.3',
       '@nestjs/event-emitter': '3.1.0',
+      '@opentelemetry/api': '1.9.1',
       'cache-manager': '7.2.8',
     });
     expect(current.supportingDependencies).toEqual({
@@ -58,6 +60,7 @@ describe('packed consumer peer compatibility runner', () => {
     expect(nest12.optionalPeers).toEqual({
       '@nestjs/cache-manager': '12.0.5',
       '@nestjs/event-emitter': '12.0.3',
+      '@opentelemetry/api': '1.9.1',
       'cache-manager': '7.2.8',
     });
   });
@@ -75,7 +78,6 @@ describe('packed consumer peer compatibility runner', () => {
       '@nestjs/common': '10.4.22',
       '@nestjs/core': '10.4.22',
       '@nestjs/testing': '10.4.22',
-      '@opentelemetry/api': '1.9.1',
       '@prisma/client': '7.10.1',
       'reflect-metadata': '0.2.2',
       rxjs: '7.8.2',

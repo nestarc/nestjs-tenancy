@@ -15,6 +15,8 @@ This repository implements `@nestarc/tenancy`. For integration into another appl
 
 Use `npm run typecheck`, `npm run lint`, `npm run lint:typed`, and relevant Jest tests for source changes. Run `npm run test:cov` when verifying the required coverage floors. `npm run build` checks emitted declarations and CLI output.
 
+Use `npm run test:package` and `npm run test:compat` to verify standalone tarballs. Run `npm run test:integrations` for the optional workflow and its runner tests. The separate `.github/workflows/integrations.yml` lists the three optional PostgreSQL suites. Keep those jobs independent of the required CI and release workflows.
+
 For documentation and quickstart changes, run `npm run test:docs` (tracked links, HTTP/API snippet fixtures, and the executable example); run `npm run test:docs:e2e` for database behavior using the example's isolated database. Use the documented Docker/setup commands, not an existing application database. Benchmark fixtures can reset tables: follow `benchmarks/README.md` and record provenance for any published measurements.
 
 ## Public contracts and documentation

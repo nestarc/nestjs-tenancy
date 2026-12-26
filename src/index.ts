@@ -80,6 +80,12 @@ export type {
 // Events & telemetry
 export { TenancyEventService } from './events/tenancy-event.service';
 export { TenancyTelemetryService } from './telemetry/tenancy-telemetry.service';
+export type {
+  Attributes as TenancySpanAttributes,
+  Span as TenancySpan,
+  SpanContext as TenancySpanContext,
+  TraceState as TenancyTraceState,
+} from './telemetry/span';
 export { TenancyEvents } from './events/tenancy-events';
 export type {
   TenancyEventRequestSummary,
