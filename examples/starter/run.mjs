@@ -52,7 +52,7 @@ try {
   app = await createApp();
   await app.listen(mode === 'test' ? 0 : 3000, '127.0.0.1');
   const url = (await app.getUrl()) + '/projects';
-  await verify(url, mode === 'test');
+  await verify(app, mode === 'test');
   if (mode === 'serve') {
     console.log('Ready at ' + url + ' — press Ctrl+C to stop and discard this demo database.');
     await stopped;

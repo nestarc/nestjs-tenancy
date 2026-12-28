@@ -6,7 +6,12 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Docs](https://img.shields.io/badge/docs-nestarc.dev-blue.svg)](https://nestarc.dev/packages/tenancy/)
 
-**Multi-tenancy for NestJS, Prisma, and PostgreSQL.** What happens if you leave the tenant filter out of `findMany()`?
+**Prisma RLS for NestJS and PostgreSQL.** What happens if you leave the tenant filter out of `findMany()`?
+
+Already handle tenant transactions? [Run a standalone Postgres RLS check in CI](./adoption/doctor.md).
+Install `@nestarc/tenancy@0.18.0` as a development dependency. Use
+`tenancy doctor --manifest=doctor.json --active --json` to check two tenants
+across [multiple tables](./adoption/doctor.json). Keep your existing app code.
 
 [![The same GET /projects returns only Alice's project for Alice and Bob's project for Bob. NestJS returns 403 when Alice requests Bob's tenant.](./assets/tenancy-demo.gif)](#quick-start)
 
@@ -14,17 +19,27 @@ Alice and Bob run [the same query](./examples/quickstart/app.ts). Each sees only
 
 The NestJS app [checks tenant membership](./examples/quickstart/auth.ts) before the query runs. `@nestarc/tenancy` sets the authorized tenant on the Prisma transaction, and [PostgreSQL row-level security (RLS)](./examples/quickstart/setup.sql) filters the rows.
 
-**0.17.0 is an unreleased candidate.** If you enabled
-`interactiveTransactionSupport`, [migrate on 0.16.7](#migrating-transactions-to-0170)
-before upgrading. Apps that only use ordinary model queries can keep their
-existing extension. [See all changes](./CHANGELOG.md#unreleased) or
-[test the candidate locally](#testing-the-0170-candidate).
+**Choosing an approach?** [Compare existing controls, direct RLS and Tenancy](./adoption/README.md).
+Check for missing policies in CI and test two tenants with the application's
+database role. Keep an existing implementation that passes the same tests.
+
+**New in 0.18.0.** [Discover tenant tables from Prisma](./adoption/doctor.md#derive-the-inventory-from-prisma)
+or keep a reviewed manifest. [Read-only shared models](./adoption/README.md#read-only-shared-tables)
+can keep SELECT-only grants. Use the [offline planner and setup preview](./adoption/README.md#run-the-planner)
+to assess an app and preview SQL before changing files.
+
+To upgrade from `^0.17.0`, [install 0.18.0 explicitly](#add-to-an-existing-app)
+and review the lockfile. If you enabled `interactiveTransactionSupport`,
+[migrate on 0.16.7](#migrating-transactions-to-0170) before upgrading.
+[See release changes](./CHANGELOG.md#0180---2026-12-28) or [test a local build](#testing-a-local-package).
+The [evaluation skill](./skills/evaluate-nestjs-multitenancy/SKILL.md)
+also works without the planner.
 
 **[Create a NestJS 12 starter](#standalone-starter)** · [Run the repository demo](#quick-start) · [Add to an existing app](#add-to-an-existing-app) · [Requirements](#requirements) · [Benchmarks](#performance) · [API reference](#usage-reference) · [Docs](https://nestarc.dev/packages/tenancy/)
 
 ## Standalone starter
 
-Create an independent NestJS 12 app using `@nestarc/tenancy@0.16.7` from npm, Prisma 7 and PostgreSQL 16. Use [a supported Node.js version](#requirements), npm and Docker Compose. The generator runs without installing this repository's dependencies.
+Create an independent NestJS 12 app using the [starter’s pinned npm version](./examples/starter/package.json), Prisma 7 and PostgreSQL 16. Use [a supported Node.js version](#requirements), npm and Docker Compose. The generator runs without installing this repository's dependencies.
 
 ```sh
 git clone --depth 1 https://github.com/nestarc/nestjs-tenancy.git
@@ -102,7 +117,7 @@ use the published npm package. Check the version with `npm ls @nestarc/tenancy`.
 
 | Entry point | What to install |
 | --- | --- |
-| `@nestarc/tenancy` and `@nestarc/tenancy/testing` | With 0.17.0, cache, event and OpenTelemetry peers are optional even with `skipLibCheck: false`. On 0.16.7, keep `@opentelemetry/api@1.9.1` installed when checking library declarations. |
+| `@nestarc/tenancy` and `@nestarc/tenancy/testing` | Since 0.17.0, cache, event and OpenTelemetry peers are optional even with `skipLibCheck: false`. On 0.16.7, keep `@opentelemetry/api@1.9.1` installed when checking library declarations. |
 | `@nestarc/tenancy/cache` | Install `@nestjs/cache-manager` and `cache-manager` versions compatible with your [NestJS version](#nestjs-12-compatibility). |
 
 Using HttpOnly sessions? Follow the [session cookie example](https://nestarc.dev/packages/tenancy/extractors#session-cookie-and-tenant-selection) to verify membership before resolving the tenant.
@@ -110,7 +125,7 @@ Using HttpOnly sessions? Follow the [session cookie example](https://nestarc.dev
 If your NestJS app already uses a supported Prisma 6 or 7 client with PostgreSQL, add tenancy and check the versions resolved in your app:
 
 ```bash
-npm install @nestarc/tenancy
+npm install --save-exact --strict-peer-deps @nestarc/tenancy@0.18.0
 npm ls @nestarc/tenancy @nestjs/core @prisma/client prisma
 ```
 
@@ -189,21 +204,25 @@ In 0.17.0, TypeScript rejects both values in option literals. At runtime,
 `true` throws when the extension is created and `false` is ignored.
 No schema, RLS policy or RPC format change is required.
 
-### Testing the 0.17.0 candidate
+<a id="testing-the-0170-candidate"></a>
 
-Start from a checkout containing the 0.17.0 changes. These commands build
+### Testing a local package
+
+Start from a checkout containing the 0.18.0 changes. These commands build
 one local package and check the same file across all supported combinations.
 They do not publish anything.
 
 ```sh
 npm ci
 npm pack
-npm run test:package -- --tarball ./nestarc-tenancy-0.17.0.tgz
-npm run test:compat -- --tarball ./nestarc-tenancy-0.17.0.tgz
+npm run test:package -- --tarball ./nestarc-tenancy-0.18.0.tgz
+npm run test:compat -- --tarball ./nestarc-tenancy-0.18.0.tgz
 ```
 
 In a disposable copy of the [starter](#standalone-starter), save the
-0.16.7 manifest and lockfile together. Run the following commands in
+published manifest and lockfile together. For a 0.16.7 upgrade rehearsal,
+use the starter at tag `v0.17.0`, whose original lockfile still pins 0.16.7.
+Run the following commands in
 one shell with Docker running. Replace the sample path with the absolute
 path to the tarball you just built.
 
@@ -213,7 +232,7 @@ cp package.json package-lock.json "$backup/"
 npm ci --strict-peer-deps
 npm test
 
-npm install --save-exact --strict-peer-deps /path/to/nestarc-tenancy-0.17.0.tgz
+npm install --save-exact --strict-peer-deps /path/to/nestarc-tenancy-0.18.0.tgz
 npm ls @nestarc/tenancy
 npm test
 ```
@@ -229,7 +248,7 @@ npm ls @nestarc/tenancy
 npm test
 ```
 
-For a deployed application, restore the working 0.16.7 build and lockfile
+For a deployed application, restore the previous working build and lockfile
 together. Keep the explicit transaction calls.
 
 ### Transaction wrappers
@@ -248,7 +267,7 @@ from `$executeRaw` to `tenancyTransactionCallback()`.
 
 **Optional integration for 0.16.x.** We verified this example with Tenancy
 0.16.7, audit-log 0.7.0 and soft-delete 0.7.5. Both `@nestarc/soft-delete`
-0.7.5 and 0.7.6 exclude Tenancy 0.17.0 from their peer range. Check
+0.7.5 and 0.7.6 exclude both Tenancy 0.17.0 and 0.18.0 from their peer range. Check
 `npm ls @nestarc/tenancy @nestarc/soft-delete` before upgrading. If you use
 that combination, wait for a compatible version and keep strict peer checks
 enabled. Standalone apps can use the [Prisma example](#migrating-transactions-to-0170).
@@ -304,7 +323,7 @@ from the checkout. Keep strict peer resolution enabled.
 
 ### Tenant-scoping a background task
 
-In 0.17.0, register `TenancyModule.forRoot()` or `TenancyModule.forRootAsync()`
+In 0.18.0, register `TenancyModule.forRoot()` or `TenancyModule.forRootAsync()`
 once. Workers in other modules can inject both `TenancyContext` and
 `TenancyService`. Version 0.16.7 exports the class from the package but
 does not expose its Nest provider to other modules.
@@ -425,7 +444,7 @@ Guides live on the official site. Check each generated API reference's source re
 - **Fail-closed is enabled for model queries.** Missing context throws `TenancyContextRequiredError` unless explicitly bypassed at the client layer. `sharedModels` and `withoutTenant()` skip extension hooks; they do not disable database RLS or grant administrative access. [Details](https://nestarc.dev/packages/tenancy/installation#extension-options)
 - **Raw SQL uses an explicit transaction.** `$queryRaw` and `$executeRaw` are outside the model extension. Open a transaction with `tenancyTransaction()`, or pass `tenancyTransactionCallback()` to the component that opens it. Run parameterized SQL on the callback client so it uses the same connection as the tenant setting.
 - **Interactive transactions use the helper.** The default extension's batch transaction does not automatically work inside a Prisma interactive transaction. The helper's raw transaction client does not auto-inject tenant fields. [Transaction contract](https://nestarc.dev/packages/tenancy/installation#interactive-transactions)
-- **RPC validation remains opt-in in 0.17.0.** Without `validateTenantId`, the Kafka, Bull and gRPC interceptor accepts nonempty tenant IDs. Configure the validator on each inbound interceptor to enforce your ID format. The host must authenticate the producer and authorize tenant access. WebSocket inbound enforcement is not provided. [RPC guide](https://nestarc.dev/packages/tenancy/microservice#inbound-context-restoration)
+- **RPC validation remains opt-in in 0.18.0.** Without `validateTenantId`, the Kafka, Bull and gRPC interceptor accepts nonempty tenant IDs. Configure the validator on each inbound interceptor to enforce your ID format. The host must authenticate the producer and authorize tenant access. WebSocket inbound enforcement is not provided. [RPC guide](https://nestarc.dev/packages/tenancy/microservice#inbound-context-restoration)
 - **Diagnostics and events do not await asynchronous work.** Missing-context hooks and tenancy event listeners must return their asynchronous work's promise for rejection handling. Returned promise rejections and synchronous throws are logged; the missing-context policy still takes effect synchronously. Detached work remains the application's responsibility.
 - **Adapter and pooler support has conditions.** Public structural request types do not prove every adapter hook works; review [HTTP prerequisites](https://nestarc.dev/packages/tenancy/installation#http-adapter-prerequisites). The pinned self-hosted PgBouncer transaction-mode matrix has a [specific contract](https://nestarc.dev/packages/tenancy/installation#pgbouncer-transaction-mode); managed poolers and Data Proxy require separate validation.
 
@@ -434,7 +453,7 @@ Guides live on the official site. Check each generated API reference's source re
 
 ## Requirements
 
-| Dependency | 0.17.0 requirement |
+| Dependency | 0.18.0 requirement |
 | --- | --- |
 | Node.js | `^22.23.4 \|\| ^24.22.1` |
 | NestJS | 10, 11 or `^12.0.1` |
@@ -505,7 +524,7 @@ Use these figures to budget for warm, sequential reads. HTTP request handling, w
 - [Switch to explicit transactions](#migrating-transactions-to-0170). Automatic
   interactive transaction detection and its private Prisma hooks are removed.
 - Inject `TenancyContext` from other Nest modules and compile the root and testing
-  exports without OpenTelemetry. [Candidate changes](./CHANGELOG.md#unreleased)
+  exports without OpenTelemetry. [Release changes](./CHANGELOG.md#0170---2026-12-26)
 
 ## Changes in 0.16.7
 

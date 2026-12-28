@@ -2,9 +2,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { randomBytes } = require('node:crypto');
 const ts = require('typescript');
-const { ROOT, compose, execute, prepare, setupDatabase } = require('./quickstart');
+const { ROOT, execute, prepare, setupDatabase } = require('./quickstart');
+const { withQuickstartDatabase } = require('./disposable-postgres');
 
 function markdownAnchors(markdown) {
   const anchors = new Set();
@@ -111,17 +111,8 @@ async function main() {
     execute('verify.ts', env);
     return;
   }
-  const project = `tenancy-quickstart-docs-${process.pid}-${randomBytes(4).toString('hex')}`;
-  let primaryError;
-  try {
-    compose(['up', '-d', '--wait'], env, project);
-    const binding = execFileSync('docker', [
-      'compose', '-f', path.join(ROOT, 'examples', 'quickstart', 'compose.yaml'),
-      '-p', project, 'port', 'postgres', '5432',
-    ], { env, encoding: 'utf8' }).trim();
-    const port = /^127\.0\.0\.1:(\d+)$/.exec(binding)?.[1];
-    if (!port) throw new Error(`Unexpected Quick Start database binding: ${binding}`);
-    env.QUICKSTART_ADMIN_DATABASE_URL = `postgresql://quickstart_admin:quickstart_admin@127.0.0.1:${port}/tenancy_quickstart`;
+  await withQuickstartDatabase(async (admin, port) => {
+    env.QUICKSTART_ADMIN_DATABASE_URL = admin;
     env.QUICKSTART_APP_DATABASE_URL = `postgresql://quickstart_app:quickstart_app@127.0.0.1:${port}/tenancy_quickstart`;
     await setupDatabase(env);
     let doctorOutput;
@@ -140,17 +131,7 @@ async function main() {
     if (doctor.status !== 'healthy') throw new Error(`Unexpected doctor status: ${doctor.status}`);
     console.log('[docs] built doctor --json --active passed for the example application role');
     execute('verify.ts', env);
-  } catch (error) {
-    primaryError = error;
-    throw error;
-  } finally {
-    try {
-      compose(['down', '--volumes'], env, project);
-    } catch (error) {
-      if (!primaryError) throw error;
-      console.error(`[docs] cleanup also failed for owned Compose project ${project}`);
-    }
-  }
+  });
 }
 
 if (require.main === module) {

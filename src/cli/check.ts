@@ -324,8 +324,21 @@ function maskSqlQuotedIdentifiers(sqlCode: string): string {
   return masked;
 }
 
+const quotedTablePart = '"(?:[^"]|"")*"';
+const appGrantPattern = new RegExp(
+  `^GRANT\\s+SELECT(\\s*,\\s*INSERT\\s*,\\s*UPDATE\\s*,\\s*DELETE)?\\s+ON\\s+(${quotedTablePart}(?:\\.${quotedTablePart})?)\\s+TO\\s+app_user$`,
+  'i',
+);
+
+function applicationGrant(statement: string) {
+  const match = appGrantPattern.exec(statement);
+  return match ? { table: match[2], readOnly: !match[1] } : undefined;
+}
+
 function isSupportedGeneratedTopLevelStatement(statement: string): boolean {
   if (statement === 'BEGIN' || statement === 'COMMIT') return true;
+  const grant = applicationGrant(statement);
+  if (grant) return grant.table === canonicalTableName(grant.table);
 
   const quotedIdentifier = '"(?:[^"]|"")*"';
   const qualifiedTable = `${quotedIdentifier}\\.${quotedIdentifier}`;
@@ -343,10 +356,6 @@ function isSupportedGeneratedTopLevelStatement(statement: string): boolean {
     ),
     new RegExp(
       `^CREATE\\s+INDEX\\s+IF\\s+NOT\\s+EXISTS\\s+[A-Za-z_][A-Za-z0-9_]*\\s+ON\\s+${qualifiedTable}\\s+\\(${quotedIdentifier}\\)$`,
-      'i',
-    ),
-    new RegExp(
-      `^GRANT\\s+SELECT\\s*,\\s*INSERT\\s*,\\s*UPDATE\\s*,\\s*DELETE\\s+ON\\s+${qualifiedTable}\\s+TO\\s+app_user$`,
       'i',
     ),
     new RegExp(
@@ -545,6 +554,20 @@ export function runCheck(options?: CheckOptions): CheckResult {
 
   const schemaContent = fs.readFileSync(schemaPath, 'utf-8');
   const sqlContent = fs.readFileSync(sqlPath, 'utf-8');
+  const result = comparePolicies(schemaContent, sqlContent, expectedKey, tenantIdField);
+  printCheck(result);
+  return result;
+}
+
+/** Compare in memory, including for callers that must emit exactly one JSON result. */
+export function comparePolicies(
+  schemaContent: string,
+  sqlContent: string,
+  expectedKey: string,
+  tenantIdField: string,
+  expectedSharedModels?: readonly string[],
+  expectedReadOnlySharedModels?: readonly string[],
+): CheckResult {
   const fullSqlScan = scanSql(sqlContent);
   const generatedStartComments = fullSqlScan.lineComments.filter(
     (comment) => comment.text.trim() === GENERATED_START.slice(2).trim(),
@@ -645,10 +668,6 @@ export function runCheck(options?: CheckOptions): CheckResult {
   // Parse tables with RLS enabled from SQL
   const quotedIdentifier = '"(?:[^"]|"")*"';
   const qualifiedTable = `${quotedIdentifier}(?:\\.${quotedIdentifier})?`;
-  const appTableGrantRegex = new RegExp(
-    `^GRANT\\s+SELECT\\s*,\\s*INSERT\\s*,\\s*UPDATE\\s*,\\s*DELETE\\s+ON\\s+(${qualifiedTable})\\s+TO\\s+app_user$`,
-    'i',
-  );
   const tableStateRegex = new RegExp(
     `^ALTER\\s+TABLE\\s+(${qualifiedTable})\\s+(?:ENABLE|FORCE)\\s+ROW\\s+LEVEL\\s+SECURITY$`,
     'i',
@@ -683,60 +702,56 @@ export function runCheck(options?: CheckOptions): CheckResult {
       }
     }
   }
-  if (hasGeneratedBoundaries) {
-    for (const statement of statementsForAnalysis) {
-      const grantMatch = appTableGrantRegex.exec(statement);
-      if (
-        grantMatch !== null &&
-        grantMatch[1] !== canonicalTableName(grantMatch[1])
-      ) {
-        unqualifiedGeneratedTables.add(grantMatch[1]);
-      }
-    }
+  const grants = new Map<string, { table: string; readOnly: boolean }[]>();
+  for (const statement of generatedTopLevelStatements) {
+    const grant = applicationGrant(statement);
+    if (!grant) continue;
+    const key = canonicalTableName(grant.table);
+    if (hasGeneratedBoundaries && key !== grant.table) unqualifiedGeneratedTables.add(grant.table);
+    const list = grants.get(key) ?? [];
+    list.push(grant);
+    grants.set(key, list);
   }
 
-  // Detect exact generated shared-model markers. Comparing against parsed
-  // model names avoids assuming Prisma identifiers are ASCII-only.
-  const sharedModelMarkers = new Set(
-    models
-      .filter((model) => scannedSql.lineComments.some(
-        (comment) =>
-          comment.text.trim() === `${model.modelName} (shared model)`,
-      ))
-      .map((model) => model.modelName),
-  );
-
-  // A generated shared-model marker is authoritative only together with the
-  // exact table grant emitted for that model. A lone comment must not hide a
-  // missing RLS configuration.
+  // The original marker also accepts a reviewed SELECT-only edit. A new
+  // read-only marker pins the privilege so a later widening fails the check.
+  const comments = new Set(generatedSqlScan.lineComments.map(c => c.text.trim()));
+  const readOnlySchemas = new Set<string>();
+  const pinnedSchemas = new Set<string>();
+  const readOnlyModels = new Set<string>();
+  const grantWarnings: string[] = [];
   for (const model of models) {
-    if (!sharedModelMarkers.has(model.modelName)) continue;
+    const legacy = comments.has(`${model.modelName} (shared model)`);
+    const pinned = comments.has(`${model.modelName} (shared model, read-only)`);
     const expectedTable = canonicalTableName(qualifiedName(model));
-    const hasGeneratedGrant = statementsForAnalysis.some((statement) => {
-      const grantMatch = appTableGrantRegex.exec(statement);
-      if (
-        grantMatch === null ||
-        canonicalTableName(grantMatch[1]) !== expectedTable
-      ) {
-        return false;
+    const list = grants.get(expectedTable) ?? [];
+    if (!legacy && !pinned) {
+      if (list.some(grant => grant.readOnly)) {
+        grantWarnings.push(`${expectedTable}: SELECT-only grant requires a matching shared model marker`);
       }
-      if (hasGeneratedBoundaries && grantMatch[1] !== expectedTable) {
-        unqualifiedGeneratedTables.add(grantMatch[1]);
-      }
-      return true;
-    });
-    if (hasGeneratedGrant) expectedTables.delete(expectedTable);
+      continue;
+    }
+    if ((legacy && pinned) || list.length !== 1 || (pinned && !list[0].readOnly)) {
+      grantWarnings.push(`${expectedTable}: missing or conflicting shared model grant for app_user`);
+      continue;
+    }
+    if (list[0].readOnly) {
+      const schema = quoteSqlIdentifier(model.schemaName ?? 'public');
+      readOnlyModels.add(model.modelName);
+      readOnlySchemas.add(schema);
+      if (pinned) pinnedSchemas.add(schema);
+    }
+    expectedTables.delete(expectedTable);
   }
-
   let hasUnexpectedGeneratedTarget = false;
   const schemaUsageTargets = new Set<string>();
   const schemaSequenceTargets = new Set<string>();
   if (hasGeneratedBoundaries) {
     for (const statement of generatedTopLevelStatements) {
-      const tableGrantMatch = appTableGrantRegex.exec(statement);
+      const tableGrant = applicationGrant(statement);
       if (
-        tableGrantMatch !== null &&
-        !allModelTables.has(canonicalTableName(tableGrantMatch[1]))
+        tableGrant &&
+        !allModelTables.has(canonicalTableName(tableGrant.table))
       ) {
         hasUnexpectedGeneratedTarget = true;
       }
@@ -777,12 +792,27 @@ export function runCheck(options?: CheckOptions): CheckResult {
   const hasMissingGeneratedSchemaGrant = hasGeneratedBoundaries &&
     [...expectedSchemaIdentifiers].some(
       (schema) =>
-        !schemaUsageTargets.has(schema) || !schemaSequenceTargets.has(schema),
+        !schemaUsageTargets.has(schema) ||
+        (!readOnlySchemas.has(schema) && !schemaSequenceTargets.has(schema)),
     );
 
   const missingPolicies: string[] = [];
   const extraPolicies: string[] = [];
-  const warnings: string[] = [];
+  const warnings: string[] = [...grantWarnings];
+
+  if ([...pinnedSchemas].some(schema => schemaSequenceTargets.has(schema))) {
+    warnings.push('Generated SQL: review blanket sequence grants in a schema with read-only shared models.');
+  }
+  if (expectedReadOnlySharedModels && (readOnlyModels.size !== expectedReadOnlySharedModels.length ||
+    expectedReadOnlySharedModels.some(name => !readOnlyModels.has(name)))) {
+    warnings.push('Read-only shared model grants differ from the reviewed configuration.');
+  }
+
+  if (expectedSharedModels && models.some(model =>
+    expectedSharedModels.includes(model.modelName) === expectedTables.has(canonicalTableName(qualifiedName(model))),
+  )) {
+    warnings.push('Shared model classifications differ from the reviewed configuration.');
+  }
 
   if (!scannedSql.valid) {
     warnings.push('Invalid or unsupported SQL lexical structure');
@@ -882,10 +912,7 @@ export function runCheck(options?: CheckOptions): CheckResult {
     const escapedTable = table.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     if (
       hasGeneratedBoundaries &&
-      !statementsForAnalysis.some((statement) => {
-        const grantMatch = appTableGrantRegex.exec(statement);
-        return grantMatch !== null && grantMatch[1] === table;
-      })
+      !grants.get(canonicalName)?.some(grant => grant.table === table && !grant.readOnly)
     ) {
       warnings.push(`${table}: missing or invalid application table grant`);
     }
@@ -1068,6 +1095,10 @@ export function runCheck(options?: CheckOptions): CheckResult {
     extraPolicies.length === 0 &&
     warnings.length === 0;
 
+  return { inSync, missingPolicies, extraPolicies, warnings };
+}
+
+function printCheck({ inSync, missingPolicies, extraPolicies, warnings }: CheckResult): void {
   if (inSync) {
     console.log('OK — tenancy-setup.sql is in sync with Prisma schema.');
   } else {
@@ -1082,8 +1113,6 @@ export function runCheck(options?: CheckOptions): CheckResult {
     }
     console.log('\nRe-run `npx @nestarc/tenancy init` to regenerate.');
   }
-
-  return { inSync, missingPolicies, extraPolicies, warnings };
 }
 
 function findSchemaFile(cwd: string): string | null {

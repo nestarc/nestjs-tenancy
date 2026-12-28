@@ -1,0 +1,31 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "./generated"
+  moduleFormat        = "cjs"
+  importFileExtension = "ts"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Order {
+  id        Int    @id
+  tenant_id String
+  writes    Int    @default(0)
+  @@map("orders")
+}
+
+model Invoice {
+  id        Int    @id
+  tenant_id String
+  number    String
+  amount    Int
+  @@unique([tenant_id, number])
+  @@map("invoices")
+}
+
+model Country {
+  code String @id
+  @@map("countries")
+}

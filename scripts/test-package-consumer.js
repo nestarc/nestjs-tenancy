@@ -223,6 +223,11 @@ function assertInstalledPackageShape(consumerDirectory, tarballPath) {
   console.log(`[package-consumer] verified ${manifest.name}@${manifest.version} ${integrity}`);
   assertStandaloneDependencies(manifest, lock);
   assertStandaloneBuild(packageDirectory);
+  const terms = ['prisma', 'rls', 'prisma-rls', 'postgres', 'postgresql', 'nestjs', 'tenant-isolation', 'rls-check'];
+  if (!terms.every(term => manifest.keywords?.includes(term)) ||
+      !/Prisma RLS.+read-only doctor/i.test(manifest.description)) {
+    throw new Error('Packaged discovery metadata must describe the Prisma RLS and standalone doctor paths');
+  }
 
   if (normalizePackagePath(manifest.main) !== 'dist/index.js') {
     throw new Error(`Unexpected package main: ${String(manifest.main)}`);
@@ -315,6 +320,49 @@ function assertPackagedBin(consumerDirectory, packageShape) {
   assertCommandResult(help, 0, 'tenancy --help');
   if (help.stderr !== '' || !help.stdout.includes('Usage: npx @nestarc/tenancy')) {
     throw new Error('tenancy --help returned unexpected output');
+  }
+
+  const plan = spawnSync(binPath, ['plan', '--json'], { cwd: consumerDirectory, encoding: 'utf8' });
+  assertCommandResult(plan, 12, 'tenancy plan with missing host evidence');
+  const assessment = JSON.parse(plan.stdout);
+  if (assessment.kind !== 'nestarc.adoption-plan' || assessment.schemaVersion !== 1 ||
+    assessment.decision !== 'review' || assessment.integration !== 'not_run' || assessment.exitCode !== plan.status) {
+    throw new Error('Installed planner did not return a valid review decision');
+  }
+  for (const pathInPackage of [
+    'adoption/plan.schema.json', 'adoption/example.json', 'adoption/release.json',
+    'adoption/doctor.md', 'adoption/doctor.json', 'dist/cli/doctor-prisma.js',
+    'skills/evaluate-nestjs-multitenancy/SKILL.md',
+  ]) assertFile(packageShape.packageDirectory, pathInPackage, 'adoption resource');
+
+  const doctorHelp = spawnSync(binPath, ['doctor', '--help'], { cwd: consumerDirectory, encoding: 'utf8' });
+  assertCommandResult(doctorHelp, 0, 'tenancy doctor --help');
+  if (!['--manifest', '--from-prisma', '--shared-models'].every(flag => doctorHelp.stdout.includes(flag))) {
+    throw new Error('Installed doctor help is missing a table inventory option');
+  }
+  const doctorDir = fs.mkdtempSync(path.join(consumerDirectory, 'doctor-'));
+  const preflight = spawnSync(binPath, ['doctor', '--from-prisma', '--role=app_user', '--json'], {
+    cwd: doctorDir, encoding: 'utf8', env: { PATH: process.env.PATH, DATABASE_URL: 'postgresql://unused.invalid' },
+  });
+  assertCommandResult(preflight, 2, 'tenancy doctor without a schema');
+  if (JSON.parse(preflight.stdout).error?.code !== 'INVALID_MANIFEST' || preflight.stderr) {
+    throw new Error('Installed doctor failed to reject missing schemas before connecting');
+  }
+
+  const previewDir = fs.mkdtempSync(path.join(consumerDirectory, 'preview-'));
+  for (const file of ['adoption/example.json', 'examples/quickstart/schema.prisma']) {
+    fs.copyFileSync(path.join(packageShape.packageDirectory, file), path.join(previewDir, path.basename(file)));
+  }
+  const render = spawnSync(binPath, ['render', '--config', 'example.json', '--json'], {
+    cwd: previewDir, encoding: 'utf8',
+  });
+  assertCommandResult(render, 0, 'tenancy render with packaged resources');
+  const preview = JSON.parse(render.stdout);
+  if (preview.kind !== 'nestarc.tenancy-preview' || preview.applied !== false ||
+    !preview.files['tenancy-setup.sql']?.includes('CREATE POLICY') ||
+    !preview.files['tenancy.module-setup.ts']?.includes('TenancyModule') ||
+    fs.readdirSync(previewDir).length !== 2) {
+    throw new Error('Installed renderer did not produce a read-only preview');
   }
 
   const invalid = spawnSync(

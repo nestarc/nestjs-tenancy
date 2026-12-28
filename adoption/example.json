@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "goal": "db-isolation",
+  "architecture": "shared-postgres-prisma",
+  "existingProof": "incomplete",
+  "release": "reviewed",
+  "dependencies": "allowed",
+  "membership": "verified",
+  "role": "restricted",
+  "policy": "new",
+  "migration": "allowed",
+  "transactions": "explicit",
+  "worker": false,
+  "sharedModels": [],
+  "setup": {
+    "extractor": "Header (X-Tenant-Id)",
+    "tenantFormat": "UUID",
+    "dbSettingKey": "app.current_tenant",
+    "autoInject": true
+  }
+}

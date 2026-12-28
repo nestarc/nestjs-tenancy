@@ -13,6 +13,8 @@ export interface SetupSqlOptions {
   models: ParsedModel[];
   dbSettingKey: string;
   sharedModels: string[];
+  /** Subset of sharedModels whose application grant must remain SELECT-only. */
+  readOnlySharedModels?: string[];
   tenantIdField: string;
 }
 
@@ -72,6 +74,12 @@ function createPolicyIfMissing(
 }
 
 function validateOptions(options: SetupSqlOptions): void {
+  const readOnly = options.readOnlySharedModels ?? [];
+  if (new Set(readOnly).size !== readOnly.length ||
+    readOnly.some(name => !options.sharedModels.includes(name) ||
+      !options.models.some(model => model.modelName === name))) {
+    throw new Error('Read-only shared models must be distinct shared models present in the schema.');
+  }
   assertValidPostgresSettingKey(options.dbSettingKey);
   assertValidPostgresIdentifier(
     options.tenantIdField,
@@ -117,6 +125,10 @@ export function generateSetupSql(options: SetupSqlOptions): string {
   validateOptions(options);
   const { models, dbSettingKey, sharedModels, tenantIdField } = options;
   const sharedSet = new Set(sharedModels);
+  const readOnlySet = new Set(options.readOnlySharedModels);
+  const readOnlySchemas = new Set(models
+    .filter(model => readOnlySet.has(model.modelName))
+    .map(model => model.schemaName ?? 'public'));
   const tenantColumn = quoteSqlIdentifier(tenantIdField);
   const settingKeyLiteral = quoteSqlLiteral(dbSettingKey);
   const contextGuardPredicate = tenantContextGuardPredicate(settingKeyLiteral);
@@ -177,14 +189,17 @@ export function generateSetupSql(options: SetupSqlOptions): string {
     const schemaForSeq = model.schemaName ?? 'public';
 
     if (sharedSet.has(model.modelName)) {
+      if (readOnlySet.has(model.modelName)) {
+        lines.push(`-- ${sqlCommentText(model.modelName)} (shared model, read-only)`);
+        lines.push('-- SELECT does not revoke existing permissions. Review effective privileges separately.');
+        lines.push(`GRANT SELECT ON ${tableName} TO app_user;`, '');
+        continue;
+      }
       lines.push(`-- ${sqlCommentText(model.modelName)} (shared model)`);
       lines.push(
         `GRANT SELECT, INSERT, UPDATE, DELETE ON ${tableName} TO app_user;`,
       );
-      lines.push('-- Also grant sequence permissions if using SERIAL/autoincrement columns:');
-      lines.push(commentedSql(
-        `GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA ${quoteSqlIdentifier(schemaForSeq)} TO app_user;`,
-      ));
+      if (!readOnlySchemas.has(schemaForSeq)) lines.push(...sequenceHint(schemaForSeq));
       lines.push('');
       continue;
     }
@@ -237,20 +252,28 @@ export function generateSetupSql(options: SetupSqlOptions): string {
     lines.push(
       `GRANT SELECT, INSERT, UPDATE, DELETE ON ${tableName} TO app_user;`,
     );
-    lines.push('-- Also grant sequence permissions if using SERIAL/autoincrement columns:');
-    lines.push(commentedSql(
-      `GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA ${quoteSqlIdentifier(schemaForSeq)} TO app_user;`,
-    ));
+    if (!readOnlySchemas.has(schemaForSeq)) lines.push(...sequenceHint(schemaForSeq));
     lines.push('');
   }
 
-  // General sequence grant for each schema
-  lines.push('-- Grant sequence permissions for all sequences:');
+  // Avoid schema-wide nextval privileges on read-only reference data.
+  lines.push(readOnlySchemas.size ? '-- Sequence permissions by schema' : '-- Grant sequence permissions for all sequences:');
   for (const schema of schemas) {
+    if (readOnlySchemas.has(schema)) {
+      lines.push(`-- Review individual sequence grants for writable tables in ${sqlCommentText(quoteSqlIdentifier(schema))}.`);
+      continue;
+    }
     lines.push(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA ${quoteSqlIdentifier(schema)} TO app_user;`);
   }
   lines.push('COMMIT;');
   lines.push('-- END GENERATED TENANCY SQL');
 
   return lines.join('\n');
+}
+
+function sequenceHint(schema: string) {
+  return [
+    '-- Also grant sequence permissions if using SERIAL/autoincrement columns:',
+    commentedSql(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA ${quoteSqlIdentifier(schema)} TO app_user;`),
+  ];
 }

@@ -9,12 +9,12 @@ supported line.
 
 | Package release line  | Security fixes     |
 |-----------------------|--------------------|
-| 0.16.x                | ✅                 |
-| 0.15.x and earlier    | ❌ Upgrade to 0.16.x |
+| 0.18.x                | ✅                 |
+| 0.17.x and earlier    | ❌ Upgrade to 0.18.x |
 
-The 0.17.0 candidate retains the same runtime requirements as 0.16.7.
-When 0.17.0 is published, the supported minor line moves to 0.17.x under
-the policy above. [Migrate transactions](./README.md#migrating-transactions-to-0170)
+0.18.0 retains the runtime requirements of 0.17.0 and 0.16.7.
+Check [optional integrations](https://nestarc.dev/packages/tenancy/migration#check-optional-integrations)
+and [migrate transactions](./README.md#migrating-transactions-to-0170)
 on 0.16.7 before upgrading.
 
 Package security support and upstream runtime maintenance are separate.
@@ -62,6 +62,13 @@ This library handles tenant isolation at the database level via PostgreSQL Row L
 
 ## Current Guarantee Boundaries
 
+- The standalone [doctor](./adoption/doctor.md) checks selected tables through
+  the supplied application role. Verify the inventory against migrations.
+  It reads the catalog and optionally probes rows without testing writes.
+  Check the effective privileges of excluded shared tables separately.
+- In 0.18.0, `readOnlySharedModels` limits the generated grant
+  to `SELECT`. Review existing table, column, sequence, group and `PUBLIC`
+  grants separately. Granting `SELECT` does not remove earlier privileges.
 - Automatic fail-closed enforcement applies to Prisma model operations. Raw
   Prisma operations such as `$queryRaw` and `$executeRaw` bypass the extension
   and require `tenancyTransaction()` or an equivalent explicit transaction

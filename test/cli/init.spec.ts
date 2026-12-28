@@ -523,6 +523,7 @@ describe('CLI init', () => {
       dbSettingKey: 'app.current_tenant',
       autoInject: true,
       sharedModels: 'Country',
+      readOnlySharedModels: ['Country'],
     });
 
     await expect(runInit({ cwd: tmpDir })).resolves.toBe('completed');
@@ -541,6 +542,36 @@ describe('CLI init', () => {
       'ALTER TABLE "public"."User" ENABLE ROW LEVEL SECURITY',
     );
     expect(moduleSetup).toContain('sharedModels: ["Country"],');
+    expect(sql).toContain('GRANT SELECT ON "public"."Country" TO app_user;');
+    expect(sql).not.toContain('ALL SEQUENCES IN SCHEMA "public"');
+  });
+
+  itWithTempDirectory('defaults shared grants to read-only and allows explicit writable selections', async tmpDir => {
+    fs.writeFileSync(path.join(tmpDir, 'schema.prisma'),
+      'model Currency {\n  code String @id\n}\nmodel Country {\n  code String @id\n}\n');
+    const prompts = require('prompts') as jest.Mock;
+    prompts.mockResolvedValueOnce({
+      extractor: 'Header (X-Tenant-Id)', tenantFormat: 'UUID',
+      dbSettingKey: 'app.current_tenant', autoInject: false, sharedModels: 'Currency, Country',
+    }).mockResolvedValueOnce({ readOnlySharedModels: ['Country'] });
+    await expect(runInit({ cwd: tmpDir })).resolves.toBe('completed');
+    expect(prompts).toHaveBeenLastCalledWith(expect.objectContaining({
+      choices: ['Currency', 'Country'].map(value => ({ title: value, value, selected: true })),
+    }));
+    const setup = fs.readFileSync(path.join(tmpDir, 'tenancy-setup.sql'), 'utf8');
+    expect(setup).toContain('GRANT SELECT ON "public"."Country" TO app_user;');
+    expect(setup).toContain('GRANT SELECT, INSERT, UPDATE, DELETE ON "public"."Currency" TO app_user;');
+  });
+
+  itWithTempDirectory('cancels before writing grants when shared permissions are not confirmed', async tmpDir => {
+    fs.writeFileSync(path.join(tmpDir, 'schema.prisma'), 'model Country {\n  code String @id\n}\n');
+    const prompts = require('prompts') as jest.Mock;
+    prompts.mockResolvedValueOnce({
+      extractor: 'Header (X-Tenant-Id)', tenantFormat: 'UUID',
+      dbSettingKey: 'app.current_tenant', autoInject: false, sharedModels: 'Country',
+    }).mockResolvedValueOnce({});
+    await expect(runInit({ cwd: tmpDir })).resolves.toBe('cancelled');
+    expect(fs.readdirSync(tmpDir)).toEqual(['schema.prisma']);
   });
 
   it.each([

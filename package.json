@@ -1,7 +1,7 @@
 {
   "name": "@nestarc/tenancy",
-  "version": "0.17.0",
-  "description": "Multi-tenancy module for NestJS with PostgreSQL Row Level Security (RLS) and Prisma support",
+  "version": "0.18.0",
+  "description": "Prisma RLS for NestJS and PostgreSQL. Tenant isolation, CI policy checks and a standalone read-only doctor to audit Postgres row-level security.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "files": [
@@ -9,6 +9,8 @@
     "CHANGELOG.md",
     "llms.txt",
     "SECURITY.md",
+    "adoption",
+    "skills/evaluate-nestjs-multitenancy",
     "examples/quickstart",
     "!examples/quickstart/generated",
     "!examples/quickstart/.generated",
@@ -74,6 +76,9 @@
     "example:quickstart:setup": "node scripts/quickstart.js setup",
     "example:quickstart:start": "node scripts/quickstart.js start",
     "test:docs": "node scripts/test-docs.js",
+    "test:plans": "npm run build && node scripts/test-plans.js",
+    "test:doctor": "npm run build && node scripts/test-doctor-standalone.js",
+    "test:adoption": "npm run test:plans && node scripts/test-doctor-standalone.js && node scripts/test-adoption.js",
     "test:docs:e2e": "node scripts/test-docs.js --e2e"
   },
   "keywords": [
@@ -81,11 +86,16 @@
     "multi-tenancy",
     "multi-tenant",
     "tenancy",
+    "tenant",
     "tenant-isolation",
     "rls",
     "row-level-security",
     "prisma",
+    "prisma-rls",
+    "postgres",
     "postgresql",
+    "postgresql-rls",
+    "rls-check",
     "saas",
     "saas-backend",
     "nestjs-module"
@@ -125,11 +135,11 @@
     "@eslint/js": "^10.0.1",
     "@nestjs/cache-manager": "^3.1.2",
     "@nestjs/common": "^11.0.0",
-    "@opentelemetry/api": "^1.9.0",
     "@nestjs/core": "^11.0.0",
     "@nestjs/event-emitter": "^3.0.1",
     "@nestjs/platform-express": "^11.2.8",
     "@nestjs/testing": "^11.0.0",
+    "@opentelemetry/api": "^1.9.0",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "@types/express": "^5.0.0",
@@ -137,7 +147,9 @@
     "@types/node": "^22.13.0",
     "@types/pg": "^8.11.0",
     "@types/prompts": "^2.4.9",
+    "@types/semver": "^7.8.0",
     "@types/supertest": "^7.2.0",
+    "ajv": "^6.14.0",
     "bullmq": "^6.2.0",
     "cache-manager": "^7.2.8",
     "eslint": "^10.1.0",
@@ -159,8 +171,10 @@
     "body-parser": "2.4.0"
   },
   "dependencies": {
+    "jsonc-parser": "^3.3.1",
     "pg": "^8.13.0",
+    "prompts": "^2.4.2",
     "psl": "^1.15.0",
-    "prompts": "^2.4.2"
+    "semver": "^7.8.6"
   }
 }

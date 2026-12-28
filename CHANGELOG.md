@@ -6,7 +6,26 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 <a id="unreleased"></a>
 
-## [0.17.0] - Unreleased
+## Unreleased
+
+## [0.18.0] - 2026-12-28
+
+- Fix `check` for explicitly shared tables granted only `SELECT`. Support
+  pinned read-only shared grants in `init` and `render`. Review sequence
+  permissions separately in schemas containing these tables.
+- Add `doctor --from-prisma` and `--shared-models` for scoped table discovery
+  without loading application code. Include a [standalone CI guide](./adoption/doctor.md)
+  with a manifest also usable on the published 0.17.0 CLI.
+- Describe Prisma RLS, Postgres tenant isolation and CI checks in package
+  metadata and the evaluation guide.
+- Add an offline `plan` command for an npm app and a read-only `render`
+  command for SQL and NestJS configuration. [Usage and exit codes](./adoption/README.md)
+- Add a [tenant isolation evaluation skill](./skills/evaluate-nestjs-multitenancy/SKILL.md)
+  and a repeatable starter test against a fresh PostgreSQL database.
+- Pin the standalone starter to the published 0.17.0 release and clarify the
+  difference between the historical tag, current checkout and npm package.
+
+## [0.17.0] - 2026-12-26
 
 ### Breaking change in Prisma transactions
 

@@ -1,6 +1,6 @@
 # Tenant isolation with NestJS 12, Prisma 7 and PostgreSQL
 
-This standalone project installs `@nestarc/tenancy@0.16.7` from npm. You can move it outside the source repository. It uses the same [projects endpoint](https://github.com/nestarc/nestjs-tenancy/blob/main/examples/quickstart/app.ts) as the NestJS 11 demo.
+This standalone project installs `@nestarc/tenancy@0.17.0` from npm. You can move it outside the source repository. It uses the same [projects endpoint](https://github.com/nestarc/nestjs-tenancy/blob/main/examples/quickstart/app.ts) as the NestJS 11 demo.
 
 ## Run it
 
@@ -58,6 +58,12 @@ transaction helpers concurrently, rolls back a write and checks the result
 through the other helper. The same code works before and after the 0.17.0
 migration. Keep the unextended Prisma client private and use the supplied
 `tx` for all work inside a transaction.
+
+The worker example shares the app's Prisma pool with HTTP requests. It looks
+up the original task and current membership on every attempt. The example
+revokes a grant between a failed attempt and a retry, then checks both tenants
+for unexpected writes. Replace its in-memory task and grant maps with your
+own trusted records.
 
 ## Adapt it
 

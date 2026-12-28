@@ -117,9 +117,15 @@ export interface DoctorBatchCliOptions {
   json: boolean;
 }
 
+export interface DoctorPrismaCliOptions extends Omit<DoctorBatchCliOptions, 'manifestPath'> {
+  defaults: Omit<DoctorOptions, 'table' | 'url' | 'active'>;
+  sharedModels: string[];
+}
+
 export type DoctorCliParseResult =
   | { kind: 'options'; options: DoctorCliOptions }
   | { kind: 'batch-options'; options: DoctorBatchCliOptions }
+  | { kind: 'prisma-options'; options: DoctorPrismaCliOptions }
   | { kind: 'help' }
   | { kind: 'error'; message: string; json: boolean };
 
@@ -135,7 +141,7 @@ export interface ValidatedDoctorOptions {
   tenantB?: string;
 }
 
-const DEFAULT_TENANT_COLUMN = 'tenant_id';
+export const DEFAULT_TENANT_COLUMN = 'tenant_id';
 
 export function validateDoctorOptions(
   options: DoctorOptions,
@@ -270,12 +276,13 @@ export function parseDoctorArgs(
   if (args.includes('--help') || args.includes('-h')) return { kind: 'help' };
 
   const json = args.includes('--json');
-  const booleans = new Set(['--json', '--active']);
-  type DoctorCliValueKey = keyof DoctorCliOptions | 'manifestPath' | 'concurrency' | 'timeoutMs';
+  const booleans = new Set(['--json', '--active', '--from-prisma']);
+  type DoctorCliValueKey = keyof DoctorCliOptions | 'manifestPath' | 'concurrency' | 'timeoutMs' | 'sharedModels';
   const valueFlags = new Map<string, DoctorCliValueKey>([
     ['--url', 'url'],
     ['--table', 'table'],
     ['--manifest', 'manifestPath'],
+    ['--shared-models', 'sharedModels'],
     ['--role', 'role'],
     ['--db-setting-key', 'dbSettingKey'],
     ['--tenant-column', 'tenantColumn'],
@@ -330,10 +337,21 @@ export function parseDoctorArgs(
   const table = values.get('table');
   const manifestPath = values.get('manifestPath');
   const role = values.get('role');
+  const fromPrisma = seenBooleans.has('--from-prisma');
   if (!url) return { kind: 'error', message: 'Set DATABASE_URL or pass --url.', json };
+  if (fromPrisma && (manifestPath || table)) {
+    return { kind: 'error', message: 'Choose one inventory: --from-prisma, --manifest or --table.', json };
+  }
+  if (!fromPrisma && values.has('sharedModels')) {
+    return { kind: 'error', message: '--shared-models requires --from-prisma.', json };
+  }
   if (table && manifestPath) {
     return { kind: 'error', message: '--table and --manifest are mutually exclusive.', json };
   }
+  const concurrency = parseBoundedInteger(values.get('concurrency'), '--concurrency', 4, 1, 16);
+  if (typeof concurrency === 'string') return { kind: 'error', message: concurrency, json };
+  const timeoutMs = parseBoundedInteger(values.get('timeoutMs'), '--timeout-ms', 60_000, 1, 600_000);
+  if (typeof timeoutMs === 'string') return { kind: 'error', message: timeoutMs, json };
   if (manifestPath) {
     for (const [key, flag] of [
       ['role', '--role'],
@@ -346,10 +364,6 @@ export function parseDoctorArgs(
         return { kind: 'error', message: `${flag} must be declared in the manifest in batch mode.`, json };
       }
     }
-    const concurrency = parseBoundedInteger(values.get('concurrency'), '--concurrency', 4, 1, 16);
-    if (typeof concurrency === 'string') return { kind: 'error', message: concurrency, json };
-    const timeoutMs = parseBoundedInteger(values.get('timeoutMs'), '--timeout-ms', 60_000, 1, 600_000);
-    if (typeof timeoutMs === 'string') return { kind: 'error', message: timeoutMs, json };
     return {
       kind: 'batch-options',
       options: {
@@ -362,10 +376,10 @@ export function parseDoctorArgs(
       },
     };
   }
-  if (!table) return { kind: 'error', message: 'Missing required option: --table=schema.table', json };
+  if (!table && !fromPrisma) return { kind: 'error', message: 'Missing required option: --table=schema.table', json };
   if (!role) return { kind: 'error', message: 'Missing required option: --role=<application-role>', json };
-  if (values.has('concurrency') || values.has('timeoutMs')) {
-    return { kind: 'error', message: '--concurrency and --timeout-ms are only valid with --manifest.', json };
+  if (!fromPrisma && (values.has('concurrency') || values.has('timeoutMs'))) {
+    return { kind: 'error', message: '--concurrency and --timeout-ms are only valid with --manifest or --from-prisma.', json };
   }
 
   const active = seenBooleans.has('--active');
@@ -379,6 +393,22 @@ export function parseDoctorArgs(
   }
   if (tenantA && tenantB && tenantA === tenantB) {
     return { kind: 'error', message: '--tenant-a and --tenant-b must be different.', json };
+  }
+
+  if (!table) {
+    const sharedModels = values.get('sharedModels')?.split(',').map(s => s.trim()) ?? [];
+    if (sharedModels.some(name => !name) || new Set(sharedModels).size !== sharedModels.length) {
+      return { kind: 'error', message: 'List distinct Prisma model names in --shared-models.', json };
+    }
+    const defaults: DoctorPrismaCliOptions['defaults'] = { role };
+    for (const key of ['dbSettingKey', 'tenantColumn', 'tenantA', 'tenantB'] as const) {
+      const value = values.get(key);
+      if (value !== undefined) defaults[key] = value;
+    }
+    return {
+      kind: 'prisma-options',
+      options: { url, active, concurrency, timeoutMs, json, sharedModels, defaults },
+    };
   }
 
   return {
@@ -454,17 +484,20 @@ export function formatDoctorCliError(message: string, json: boolean): string {
 
 export function doctorHelp(): string {
   return [
-    'Usage: npx @nestarc/tenancy doctor (--table=<schema.table> --role=<role> | --manifest=<path>) [options]',
+    'Usage: npx @nestarc/tenancy doctor (--table=<schema.table> | --from-prisma | --manifest=<path>) [options]',
+    'Run standalone with the application role. No Nest module or Prisma extension required.',
     '',
     'Connection:',
     '  --url=<postgresql-url>              Runtime application-role URL (or DATABASE_URL)',
     '',
     'Catalog audit:',
-    '  --table=<schema.table>              Fully-qualified table (required)',
-    '  --role=<role>                       Expected current_user application role (required)',
+    '  --table=<schema.table>              Single fully-qualified table',
+    '  --role=<role>                       Expected application role (set in file for --manifest)',
     `  --db-setting-key=<key>              Tenant setting key (default: ${DEFAULT_DB_SETTING_KEY})`,
     `  --tenant-column=<column>            Tenant column (default: ${DEFAULT_TENANT_COLUMN})`,
     '  --manifest=<path>                   Versioned JSON table inventory (batch mode)',
+    '  --from-prisma                       Read schema.prisma here or in prisma/ (batch mode)',
+    '  --shared-models=Country,Currency    Explicit Prisma exclusions for --from-prisma only',
     '  --concurrency=<1..16>               Batch worker limit (default: 4)',
     '  --timeout-ms=<1..600000>            Batch admission deadline (default: 60000)',
     '',
@@ -478,5 +511,6 @@ export function doctorHelp(): string {
     '  --help                              Show this help',
     '',
     'Exit codes: 0 healthy, 1 finding/inconclusive probe, 2 usage/connection/query error',
+    'Example: tenancy doctor --from-prisma --shared-models=Country --role=app_user --active --tenant-a=A --tenant-b=B --json',
   ].join('\n');
 }

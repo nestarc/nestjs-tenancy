@@ -543,6 +543,102 @@ model User {
     expect(result.missingPolicies).toContain('"User"');
   });
 
+  describe('read-only shared tables', () => {
+    const schema = `
+model Order {
+  id Int @id
+  tenant_id String
+  @@map("orders")
+}
+model Country {
+  code String @id
+  @@map("countries")
+}
+`;
+    const full = 'GRANT SELECT, INSERT, UPDATE, DELETE ON "public"."countries" TO app_user;';
+    const select = 'GRANT SELECT ON "public"."countries" TO app_user;';
+    const marker = '-- Country (shared model)';
+    const sql = () => generateSqlForSchema(schema, ['Country']).replace(full, select);
+    const pinned = (text = schema, names = ['Country']) => generateSetupSql({
+      models: parseModels(text),
+      dbSettingKey: 'app.current_tenant', tenantIdField: 'tenant_id',
+      sharedModels: ['Country'], readOnlySharedModels: names,
+    });
+
+    beforeEach(() => writeSchema(schema));
+
+    it('accepts the reviewed SELECT-only edit to an existing generated block', () => {
+      writeSql(sql());
+      expect(runCheck({ cwd: tmpDir })).toEqual({
+        inSync: true, warnings: [], missingPolicies: [], extraPolicies: [],
+      });
+    });
+
+    it('also accepts a reviewed legacy SELECT-only edit with blanket sequence access removed', () => {
+      const limited = sql().replace(/^GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA "public" TO app_user;$/m, '');
+      expect(limited).not.toEqual(sql());
+      writeSql(limited);
+      expect(runCheck({ cwd: tmpDir }).inSync).toBe(true);
+      writeSql(limited.replace('GRANT USAGE ON SCHEMA "public" TO app_user;', ''));
+      expect(runCheck({ cwd: tmpDir }).inSync).toBe(false);
+    });
+
+    it('pins read-only grants and withholds blanket sequence access only in the affected schema', () => {
+      const named = schema.replace('@@map("countries")', '@@schema("reference")\n  @@map("countries")');
+      writeSchema(named);
+      const setup = pinned(named);
+      expect(setup).toContain('GRANT SELECT ON "reference"."countries" TO app_user;');
+      expect(setup).toContain('ALL SEQUENCES IN SCHEMA "public"');
+      expect(setup).not.toContain('ALL SEQUENCES IN SCHEMA "reference"');
+      writeSql(setup);
+      expect(runCheck({ cwd: tmpDir }).inSync).toBe(true);
+    });
+
+    it('rejects duplicate, unknown and non-shared entries when generating permissions', () => {
+      for (const models of [['Country', 'Country'], ['Missing'], ['Order']]) {
+        expect(() => pinned(schema, models)).toThrow('distinct shared models');
+      }
+    });
+
+    it.each([
+      ['table write grants', full],
+      ['conflicting markers', marker + '\n' + select],
+      ['repeated table grants', select + '\n' + select],
+      ['blanket sequence usage', select + '\nGRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA "public" TO app_user;'],
+    ])('rejects %s after a read-only grant was pinned', (_label, replacement) => {
+      const setup = pinned();
+      writeSql(setup);
+      expect(runCheck({ cwd: tmpDir }).inSync).toBe(true);
+      writeSql(setup.replace(select, replacement));
+      expect(runCheck({ cwd: tmpDir }).inSync).toBe(false);
+    });
+
+    it.each([
+      ['missing marker', marker, '-- Country'],
+      ['wrong model', marker, '-- Order (shared model)'],
+      ['only a marker', select, ''],
+      ['wrong role', select, select.replace('app_user', 'other_role')],
+      ['wrong schema', select, select.replace('public', 'archive')],
+      ['unqualified table', select, select.replace('"public".', '')],
+      ['additional write privileges', select, select.replace('SELECT', 'SELECT, UPDATE')],
+      ['conflicting grants', select, select + '\n' + full],
+      ['grant option', select, select.replace(';', ' WITH GRANT OPTION;')],
+      ['commented grant', select, '-- ' + select],
+      ['unrelated table', select, select + '\n' + select.replace('countries', 'secrets')],
+      ['extra read-only grant on a scoped table', select, select + '\n' + select.replace('countries', 'orders')],
+      ['read-only grant on a scoped table', full.replace('countries', 'orders'), select.replace('countries', 'orders')],
+    ])('rejects %s', (_label, from, to) => {
+      writeSql(sql().replace(from, to));
+      expect(runCheck({ cwd: tmpDir }).inSync).toBe(false);
+    });
+
+    it('still detects a new scoped table without policies', () => {
+      writeSql(sql());
+      writeSchema(schema + '\nmodel Invoice {\n  id Int @id\n  tenant_id String\n}\n');
+      expect(runCheck({ cwd: tmpDir }).missingPolicies).toEqual(['"Invoice"']);
+    });
+  });
+
   it('should reject an unqualified shared-model grant in generated boundaries', () => {
     writeSchema(`
 model Country {

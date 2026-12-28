@@ -1,0 +1,242 @@
+{
+  "note": "Synthetic facts for the offline CLI. Each patch overrides base. A null value means the fact is unavailable.",
+  "base": {
+    "goal": "db-isolation",
+    "architecture": "shared-postgres-prisma",
+    "mode": "new",
+    "existingProof": "incomplete",
+    "node": "24.24.0",
+    "versions": {
+      "@nestjs/common": "12.7.2",
+      "@nestjs/core": "12.7.2",
+      "@prisma/client": "7.10.1",
+      "prisma": "7.10.1",
+      "reflect-metadata": "0.2.2",
+      "rxjs": "7.8.2"
+    },
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "release": "reviewed",
+    "dependencies": "allowed",
+    "ownership": "mapped",
+    "policy": "new",
+    "migration": "allowed",
+    "membership": "verified",
+    "role": "restricted",
+    "transactions": "explicit",
+    "worker": false
+  },
+  "cases": [
+    {
+      "id": "new",
+      "patch": {},
+      "expected": "candidate",
+      "reason": "DRIFT_AND_ISOLATION"
+    },
+    {
+      "id": "reuse",
+      "patch": {
+        "existingProof": "complete"
+      },
+      "expected": "skip",
+      "reason": "REUSE_EXISTING"
+    },
+    {
+      "id": "routing",
+      "patch": {
+        "architecture": "database-per-tenant"
+      },
+      "expected": "skip",
+      "reason": "WRONG_ARCHITECTURE"
+    },
+    {
+      "id": "audit",
+      "patch": {
+        "goal": "audit"
+      },
+      "expected": "skip",
+      "reason": "OTHER_GOAL"
+    },
+    {
+      "id": "unsure",
+      "patch": {
+        "architecture": null
+      },
+      "expected": "review",
+      "reason": "ARCHITECTURE_UNKNOWN"
+    },
+    {
+      "id": "conflict",
+      "patch": {
+        "versions": {
+          "@nestarc/soft-delete": "0.7.6"
+        }
+      },
+      "expected": "blocked",
+      "reason": "REVERSE_PEER"
+    },
+    {
+      "id": "inbox",
+      "patch": {
+        "versions": {
+          "@nestarc/inbox": "0.2.0"
+        }
+      },
+      "expected": "blocked",
+      "reason": "REVERSE_PEER"
+    },
+    {
+      "id": "range",
+      "patch": {
+        "versions": {
+          "@nestjs/core": "^12.0.1"
+        }
+      },
+      "expected": "review",
+      "reason": "VERSION_UNKNOWN"
+    },
+    {
+      "id": "node",
+      "patch": {
+        "node": "24.21.0"
+      },
+      "expected": "blocked",
+      "reason": "NODE_RANGE"
+    },
+    {
+      "id": "owner",
+      "patch": {
+        "role": "owner"
+      },
+      "expected": "blocked",
+      "reason": "ROLE_UNSAFE"
+    },
+    {
+      "id": "backfill",
+      "patch": {
+        "ownership": "unknown"
+      },
+      "expected": "review",
+      "reason": "OWNERSHIP_UNKNOWN"
+    },
+    {
+      "id": "column",
+      "patch": {
+        "ownership": "backfill-reviewed"
+      },
+      "expected": "candidate",
+      "reason": "DRIFT_AND_ISOLATION"
+    },
+    {
+      "id": "no-ddl",
+      "patch": {
+        "migration": "forbidden"
+      },
+      "expected": "blocked",
+      "reason": "MIGRATION_FORBIDDEN"
+    },
+    {
+      "id": "upgrade",
+      "patch": {
+        "mode": "upgrade",
+        "installed": "0.16.7",
+        "policy": "verified"
+      },
+      "expected": "candidate",
+      "reason": "DRIFT_AND_ISOLATION"
+    },
+    {
+      "id": "legacy",
+      "patch": {
+        "mode": "upgrade",
+        "installed": "0.16.7",
+        "transactions": "legacy",
+        "policy": "verified"
+      },
+      "expected": "blocked",
+      "reason": "MIGRATE_TRANSACTIONS"
+    },
+    {
+      "id": "worker",
+      "patch": {
+        "worker": true
+      },
+      "expected": "candidate",
+      "reason": "DRIFT_AND_ISOLATION"
+    },
+    {
+      "id": "unclear",
+      "patch": {
+        "release": "unresolved",
+        "membership": null
+      },
+      "expected": "review",
+      "reason": "RELEASE_UNKNOWN"
+    },
+    {
+      "id": "multiple",
+      "patch": {
+        "versions": {
+          "@nestarc/inbox": "0.2.0"
+        },
+        "membership": null
+      },
+      "expected": "blocked",
+      "reason": "REVERSE_PEER"
+    },
+    {
+      "id": "optional",
+      "patch": {
+        "versions": {
+          "@nestjs/cache-manager": "12.0.1"
+        }
+      },
+      "expected": "blocked",
+      "reason": "PEER_RANGE"
+    },
+    {
+      "id": "preview",
+      "patch": {
+        "release": "preview"
+      },
+      "expected": "review",
+      "reason": "RELEASE_UNKNOWN"
+    },
+    {
+      "id": "required",
+      "patch": {
+        "versions": {
+          "rxjs": null
+        }
+      },
+      "expected": "review",
+      "reason": "VERSION_UNKNOWN"
+    },
+    {
+      "id": "lock",
+      "patch": {
+        "dependencies": "forbidden"
+      },
+      "expected": "blocked",
+      "reason": "DEPENDENCY_FORBIDDEN"
+    },
+    {
+      "id": "ts",
+      "patch": {
+        "moduleResolution": null
+      },
+      "expected": "review",
+      "reason": "MODULE_REVIEW"
+    },
+    {
+      "id": "reverse-unknown",
+      "patch": {
+        "versions": {
+          "@nestarc/soft-delete": "0.8.0"
+        }
+      },
+      "expected": "review",
+      "reason": "REVERSE_UNKNOWN"
+    }
+  ]
+}

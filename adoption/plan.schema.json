@@ -1,0 +1,323 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Nestarc Tenancy project plan v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "schemaVersion",
+    "package",
+    "version",
+    "decision",
+    "exitCode",
+    "scope",
+    "issues",
+    "changes",
+    "requiredTests",
+    "integration",
+    "next"
+  ],
+  "properties": {
+    "kind": {
+      "const": "nestarc.adoption-plan"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "package": {
+      "const": "@nestarc/tenancy"
+    },
+    "version": {
+      "const": "0.18.0"
+    },
+    "decision": {
+      "enum": [
+        "candidate",
+        "skip",
+        "blocked",
+        "review"
+      ]
+    },
+    "exitCode": {
+      "enum": [
+        0,
+        10,
+        11,
+        12
+      ]
+    },
+    "scope": {
+      "const": "project"
+    },
+    "issues": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "level",
+          "source",
+          "observed",
+          "expected"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[A-Z_]+$"
+          },
+          "level": {
+            "enum": [
+              "skip",
+              "blocked",
+              "review",
+              "candidate"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "observed": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expected": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "changes": {
+      "type": "object",
+      "required": [
+        "schema",
+        "policies",
+        "backfill"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "schema": {
+          "enum": [
+            "yes",
+            "no",
+            "unknown",
+            "n/a"
+          ]
+        },
+        "policies": {
+          "enum": [
+            "yes",
+            "no",
+            "unknown",
+            "n/a"
+          ]
+        },
+        "backfill": {
+          "enum": [
+            "yes",
+            "no",
+            "unknown",
+            "n/a"
+          ]
+        }
+      }
+    },
+    "requiredTests": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "clean-install", "strict-build", "policy-drift", "doctor-active",
+          "authenticated-http", "cross-write", "rollback", "pool-reuse", "worker-retry"
+        ]
+      }
+    },
+    "integration": {
+      "const": "not_run"
+    },
+    "next": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "decision": {
+          "const": "candidate"
+        },
+        "exitCode": {
+          "const": 0
+        },
+        "changes": {
+          "additionalProperties": { "enum": ["yes", "no"] }
+        },
+        "issues": {
+          "contains": {
+            "properties": {
+              "level": {
+                "const": "candidate"
+              }
+            }
+          },
+          "items": {
+            "properties": {
+              "level": {
+                "enum": [
+                  "candidate"
+                ]
+              }
+            }
+          }
+        },
+        "requiredTests": {
+          "allOf": [
+            {
+              "contains": {
+                "const": "clean-install"
+              }
+            },
+            {
+              "contains": {
+                "const": "strict-build"
+              }
+            },
+            {
+              "contains": {
+                "const": "policy-drift"
+              }
+            },
+            {
+              "contains": {
+                "const": "doctor-active"
+              }
+            },
+            {
+              "contains": {
+                "const": "authenticated-http"
+              }
+            },
+            {
+              "contains": {
+                "const": "cross-write"
+              }
+            },
+            {
+              "contains": {
+                "const": "rollback"
+              }
+            },
+            {
+              "contains": {
+                "const": "pool-reuse"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "decision": {
+          "const": "skip"
+        },
+        "exitCode": {
+          "const": 10
+        },
+        "changes": {
+          "additionalProperties": { "const": "n/a" }
+        },
+        "issues": {
+          "contains": {
+            "properties": {
+              "level": {
+                "const": "skip"
+              }
+            }
+          },
+          "items": {
+            "properties": {
+              "level": {
+                "enum": [
+                  "skip"
+                ]
+              }
+            }
+          }
+        },
+        "requiredTests": {
+          "maxItems": 0
+        }
+      }
+    },
+    {
+      "properties": {
+        "decision": {
+          "const": "blocked"
+        },
+        "exitCode": {
+          "const": 11
+        },
+        "issues": {
+          "contains": {
+            "properties": {
+              "level": {
+                "const": "blocked"
+              }
+            }
+          },
+          "items": {
+            "properties": {
+              "level": {
+                "enum": [
+                  "blocked",
+                  "review"
+                ]
+              }
+            }
+          }
+        },
+        "requiredTests": {
+          "maxItems": 0
+        }
+      }
+    },
+    {
+      "properties": {
+        "decision": {
+          "const": "review"
+        },
+        "exitCode": {
+          "const": 12
+        },
+        "issues": {
+          "contains": {
+            "properties": {
+              "level": {
+                "const": "review"
+              }
+            }
+          },
+          "items": {
+            "properties": {
+              "level": {
+                "enum": [
+                  "review"
+                ]
+              }
+            }
+          }
+        },
+        "requiredTests": {
+          "maxItems": 0
+        }
+      }
+    }
+  ]
+}

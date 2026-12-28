@@ -14,7 +14,7 @@ interface InitOptions {
 
 export type InitResult = 'completed' | 'cancelled' | 'invalid';
 
-const EXTRACTOR_TYPES = [
+export const EXTRACTOR_TYPES = [
   'Header (X-Tenant-Id)',
   'Subdomain (tenant1.app.com)',
   'JWT Claim',
@@ -22,7 +22,7 @@ const EXTRACTOR_TYPES = [
   'Composite',
 ] as const;
 
-interface InitResponse {
+export interface InitResponse {
   extractor: (typeof EXTRACTOR_TYPES)[number];
   tenantFormat: 'UUID' | 'Custom';
   customRegex?: string;
@@ -154,43 +154,23 @@ export async function runInit(options?: InitOptions): Promise<InitResult> {
   const sharedModels = response.sharedModels
     ? response.sharedModels.split(',').map((s: string) => s.trim()).filter(Boolean)
     : [];
+  let readOnlySharedModels: string[] = [];
+  if (sharedModels.length) {
+    const access = await prompts({
+      type: 'multiselect',
+      name: 'readOnlySharedModels',
+      message: 'Keep selected shared models read-only. Unselected models get INSERT, UPDATE and DELETE too.',
+      choices: sharedModels.map(name => ({ title: name, value: name, selected: true })),
+      hint: 'Space to toggle, enter to confirm',
+    });
+    if (!Array.isArray(access?.readOnlySharedModels)) return 'cancelled';
+    readOnlySharedModels = access.readOnlySharedModels;
+  }
 
   let sql: string;
   let moduleSetup: string;
   try {
-    const tenantIdField = 'tenant_id';
-    const sharedSet = new Set(sharedModels);
-    const tenantColumns = models
-      .filter((model) => !sharedSet.has(model.modelName))
-      .map((model) => resolveTenantColumn(model, tenantIdField));
-    const logicalTenantFields = new Set(
-      tenantColumns.map((column) => column.fieldName),
-    );
-    if (response.autoInject && logicalTenantFields.size > 1) {
-      throw new Error(
-        'Cannot enable autoInjectTenantId because tenant-scoped models use ' +
-        `different logical Prisma tenant fields (${[...logicalTenantFields].join(', ')}). ` +
-        'Use one logical field name across models or disable auto-injection.',
-      );
-    }
-    const logicalTenantIdField = tenantColumns[0]?.fieldName ?? tenantIdField;
-
-    sql = generateSetupSql({
-      models,
-      dbSettingKey: response.dbSettingKey,
-      sharedModels,
-      tenantIdField,
-    });
-
-    moduleSetup = generateModuleSetup({
-      extractorType: response.extractor,
-      dbSettingKey: response.dbSettingKey,
-      autoInjectTenantId: response.autoInject,
-      sharedModels,
-      tenantFormat: response.tenantFormat,
-      customRegex: response.customRegex,
-      tenantIdField: logicalTenantIdField,
-    });
+    ({ sql, moduleSetup } = renderSetup(models, { ...response, sharedModels, readOnlySharedModels }));
   } catch (error) {
     console.error(`Cannot generate tenancy files: ${(error as Error).message}`);
     return 'invalid';
@@ -214,6 +194,35 @@ export async function runInit(options?: InitOptions): Promise<InitResult> {
   console.log('3. Run tenancy-setup.sql against your database');
   console.log('4. Copy the module setup into your AppModule');
   return 'completed';
+}
+
+/** Both input paths use the same field resolution and generators. No file I/O. */
+export function renderSetup(
+  models: ReturnType<typeof parseModels>,
+  options: Omit<InitResponse, 'sharedModels'> & { sharedModels: string[]; readOnlySharedModels?: string[] },
+) {
+  const { dbSettingKey, autoInject, sharedModels, tenantFormat, customRegex } = options;
+  const tenantIdField = 'tenant_id';
+  const sharedSet = new Set(sharedModels);
+  const tenantColumns = models
+    .filter((model) => !sharedSet.has(model.modelName))
+    .map((model) => resolveTenantColumn(model, tenantIdField));
+  const fields = new Set(tenantColumns.map((column) => column.fieldName));
+  if (autoInject && fields.size > 1) {
+    throw new Error(
+      'Cannot enable autoInjectTenantId because tenant-scoped models use ' +
+      `different logical Prisma tenant fields (${[...fields].join(', ')}). ` +
+      'Use one logical field name across models or disable auto-injection.',
+    );
+  }
+  return {
+    sql: generateSetupSql({ models, dbSettingKey, sharedModels, readOnlySharedModels: options.readOnlySharedModels, tenantIdField }),
+    moduleSetup: generateModuleSetup({
+      extractorType: options.extractor, dbSettingKey, autoInjectTenantId: autoInject,
+      sharedModels, tenantFormat, customRegex,
+      tenantIdField: tenantColumns[0]?.fieldName ?? tenantIdField,
+    }),
+  };
 }
 
 function isCompleteInitResponse(value: unknown): value is InitResponse {

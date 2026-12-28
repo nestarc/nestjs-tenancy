@@ -32,6 +32,14 @@ function doctorResult(
 }
 
 describe('CLI dispatcher', () => {
+  it('does not report help as a successful machine-readable command', async () => {
+    const { io, output, errors } = createIo();
+    expect(await runCli(['unsupported', '--json'], {}, io)).toBe(2);
+    expect(errors).toEqual([]);
+    expect(output).toHaveLength(1);
+    expect(JSON.parse(output[0])).toMatchObject({ kind: 'nestarc.cli-error', schemaVersion: 1, exitCode: 2 });
+  });
+
   let originalArgv: string[];
   let originalExitCode: typeof process.exitCode;
 

@@ -13,6 +13,7 @@ export type {
   DoctorCheckStatus,
   DoctorCliOptions,
   DoctorBatchCliOptions,
+  DoctorPrismaCliOptions,
   DoctorCliParseResult,
   DoctorClient,
   DoctorDependencies,

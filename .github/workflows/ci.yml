@@ -113,6 +113,8 @@ jobs:
 
       - run: npm ci
       - run: npm run test:docs:e2e
+      - name: Check adoption decisions, generated PostgreSQL setup and standalone doctor
+        run: npm run test:adoption
 
       - name: Generate the standalone NestJS 12 starter
         run: npm run starter -- "$RUNNER_TEMP/tenancy-starter"

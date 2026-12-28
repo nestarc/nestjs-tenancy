@@ -1,0 +1,4 @@
+interface:
+  display_name: "NestJS Tenant Isolation"
+  short_description: "Compare and verify Prisma tenant isolation"
+  default_prompt: "Use $evaluate-nestjs-multitenancy to assess this app and recommend a verified tenant isolation approach."

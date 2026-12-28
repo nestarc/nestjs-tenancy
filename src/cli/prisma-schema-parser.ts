@@ -357,7 +357,7 @@ function parseFields(body: string): ParsedField[] {
   return fields;
 }
 
-function scanPrismaLine(
+export function scanPrismaLine(
   line: string,
   startsInBlockComment: boolean,
 ): { content: string; braceDelta: number; inBlockComment: boolean } {
@@ -429,7 +429,7 @@ export function parseModels(schemaContent: string): ParsedModel[] {
     inBlockComment = scanned.inBlockComment;
 
     if (currentModel === null) {
-      const modelStart = MODEL_START.exec(scanned.content);
+      const modelStart = MODEL_START.exec(scanned.content.trimStart());
       if (modelStart) {
         currentModel = modelStart[1];
         body = '';

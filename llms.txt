@@ -1,8 +1,17 @@
 # @nestarc/tenancy
 
-> Multi-tenancy for NestJS apps that share PostgreSQL tables and use Prisma. The module carries the authorized tenant ID to Prisma queries so PostgreSQL Row Level Security (RLS) can enforce tenant isolation.
+> Prisma RLS for NestJS and PostgreSQL. Bind an authorized tenant to transactions, check policies in CI or audit Postgres row-level security using only the CLI.
 
-The 0.17.0 candidate supports NestJS 10, 11 and [NestJS 12](./README.md#nestjs-12-compatibility) with TypeScript NodeNext for NestJS 12. Check the installed version with `npm ls @nestarc/tenancy` in the consuming app. Use that release's declarations and [changelog](./CHANGELOG.md) when reading examples.
+- [Standalone doctor for existing transactions](./adoption/doctor.md) and [two-table manifest](./adoption/doctor.json). On npm 0.18.0 install as a pinned devDependency and run `tenancy doctor --manifest=doctor.json --active --json` as the application role. Require exit 0. Check writes, membership and shared grants separately.
+- In 0.18.0 `doctor --from-prisma` reads one local schema. Explicitly name shared models with `--shared-models=Country`. [Read-only reference data](./adoption/README.md#read-only-shared-tables) uses `readOnlySharedModels`. Verify CLI help before use.
+
+0.18.0 supports NestJS 10, 11 and [NestJS 12](./README.md#nestjs-12-compatibility) with TypeScript NodeNext for NestJS 12. Check the installed version with `npm ls @nestarc/tenancy` in the consuming app. Use that release's declarations and [changelog](./CHANGELOG.md) when reading examples.
+
+## Decide whether to adopt
+
+- [Compare direct RLS and Tenancy](./adoption/README.md) when a missing Prisma filter must not expose another company's rows. Keep existing controls that already pass the isolation, policy drift and transaction tests. Separate database routing needs a different design.
+- [Evaluation skill](./skills/evaluate-nestjs-multitenancy/SKILL.md) and [pinned starter metadata](./adoption/release.json). Inspect both forward and reverse peer ranges. Soft-delete 0.7.6 and Inbox 0.2.0 exclude Tenancy 0.18.0.
+- Use `plan` and `render` in 0.18.0 to read an npm lock and preview files offline. Supply a separately reviewed `releaseIntegrity` when the target is already installed. A candidate still needs a real integration test.
 
 ## Start here
 

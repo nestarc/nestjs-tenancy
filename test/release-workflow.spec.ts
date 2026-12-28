@@ -62,6 +62,7 @@ const GATE_RUN_COMMANDS = {
   documentation: [
     'npm ci',
     'npm run test:docs:e2e',
+    'npm run test:adoption',
     'npm run starter -- "$RUNNER_TEMP/tenancy-starter"',
     'npm ci --strict-peer-deps',
     'npm test',
