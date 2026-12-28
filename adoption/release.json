@@ -1,8 +1,8 @@
 {
   "name": "@nestarc/tenancy",
-  "version": "0.17.0",
-  "gitHead": "b5d72b44695f73fa86f77bcec8a2f93a94b9b447",
-  "integrity": "sha512-O9MyIb199iD3wLfuPdX8406NVa0ySG3i69RO+vUUobgZGGzSKOsOtGDJR1ZqJW3D2StWtOdW8T0GjUQkxPgxtA==",
+  "version": "0.18.0",
+  "gitHead": "cc91fb56ec3491e22a5bc6e367b8a2e054de5973",
+  "integrity": "sha512-0UsjSLzQEdI6Hqsex6QuPLIcVmgN5mWZ8ALsOeOgqzFYXyS+aSbwH3x2J2MCajkaJZ0s5LXFTGPqzEg7RtTo6A==",
   "reversePeers": {
     "@nestarc/soft-delete": {
       "0.7.5": "^0.15.0 || ^0.16.0",

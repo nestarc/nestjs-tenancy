@@ -39,7 +39,7 @@ also works without the planner.
 
 ## Standalone starter
 
-Create an independent NestJS 12 app using the [starter’s pinned npm version](./examples/starter/package.json), Prisma 7 and PostgreSQL 16. Use [a supported Node.js version](#requirements), npm and Docker Compose. The generator runs without installing this repository's dependencies.
+Create an independent NestJS 12 app using [`@nestarc/tenancy@0.18.0` from npm](./examples/starter/package.json), Prisma 7 and PostgreSQL 16. Use [a supported Node.js version](#requirements), npm and Docker Compose. The generator runs without installing this repository's dependencies. The `v0.18.0` tag pins the previous 0.17.0 release for upgrade testing. Use the current `main` branch for the 0.18.0 starter.
 
 ```sh
 git clone --depth 1 https://github.com/nestarc/nestjs-tenancy.git

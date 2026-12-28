@@ -1,6 +1,6 @@
 # Tenant isolation with NestJS 12, Prisma 7 and PostgreSQL
 
-This standalone project installs `@nestarc/tenancy@0.17.0` from npm. You can move it outside the source repository. It uses the same [projects endpoint](https://github.com/nestarc/nestjs-tenancy/blob/main/examples/quickstart/app.ts) as the NestJS 11 demo.
+This standalone project installs `@nestarc/tenancy@0.18.0` from npm. You can move it outside the source repository. It uses the same [projects endpoint](https://github.com/nestarc/nestjs-tenancy/blob/main/examples/quickstart/app.ts) as the NestJS 11 demo.
 
 ## Run it
 

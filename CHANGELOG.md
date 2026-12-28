@@ -8,6 +8,9 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Update the standalone starter and its reviewed metadata to npm 0.18.0.
+  The immutable v0.18.0 tag retains the previous 0.17.0 lock for upgrade testing.
+
 ## [0.18.0] - 2026-12-28
 
 - Fix `check` for explicitly shared tables granted only `SELECT`. Support
